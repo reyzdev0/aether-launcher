@@ -1,3 +1,3 @@
-# Aether Launcher v0.3.4.2 (`com.aether.launcher`)
+# Aether Launcher v0.3.5 (`com.aether.launcher`)
 
-Fabric 1-Click Installer + OptiFine/Forge `inheritsFrom` Resolver + Mod Manager + Persistent Settings.
+Dynamic Fabric Meta API (`1.21.10+`), Full Mojang Version Search, OptiFine/Forge `inheritsFrom` Resolver, and Mod Manager.

@@ -34,26 +34,28 @@ data class LauncherUiState(
     val partialVersionIds: Set<String> = emptySet(),
     val isLoadingVersions: Boolean = false,
     val showSnapshots: Boolean = false,
+    val versionSearchQuery: String = "",
     val config: LaunchConfig = LaunchConfig(),
     val isBusy: Boolean = false,
     val downloadStage: DownloadStageProgress? = null,
     val progress: Float = 0f,
     val statusText: String = "Idle • Ready",
     val consoleLogs: List<String> = emptyList(),
-    val fabricTargetMcVersion: String = "1.21.4",
+    val fabricGameVersions: List<FabricGameVersion> = emptyList(),
+    val fabricTargetMcVersion: String = "1.21.10",
     val fabricLoaders: List<FabricLoaderVersion> = emptyList(),
     val selectedFabricLoader: String = "",
     val isLoadingFabric: Boolean = false,
     val installedMods: List<ModItem> = emptyList(),
     val announcement: UpdateAnnouncement = UpdateAnnouncement(
-        versionCode = 9,
-        versionName = "v0.3.4",
-        title = "Fabric Installer, OptiFine & Mod Manager",
+        versionCode = 10,
+        versionName = "v0.3.5",
+        title = "Dynamic Fabric Versions (1.21.10+) & Full Version Search",
         date = "Dec 2026",
         highlights = listOf(
-            "1-Klik Fabric Loader Installer langsung dari Fabric Meta API di tab Mods & Fabric.",
-            "Dukungan penuh profil modded (Fabric, OptiFine, Forge, NeoForge) melalui resolver JSON inheritsFrom.",
-            "Mod Manager (/minecraft/mods/): Import file .jar dari HP, aktif/nonaktifkan mod, dan hapus mod."
+            "Daftar versi Minecraft di Fabric Auto-Installer kini diambil langsung dari Fabric Meta API (mendukung 1.21.10, 1.21.11, dst.).",
+            "Menghapus batas 150 versi di tab Versions + tambah fitur pencarian versi cepat & input versi manual di tab Mods & Fabric.",
+            "Otomatis mengunduh base vanilla JAR yang dibutuhkan profil Fabric saat tombol SYNC BASE ditekan."
         )
     ),
     val showUpdateDialog: Boolean = false
@@ -92,7 +94,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         refreshInstalledVersions()
         refreshModsList()
         loadMojangVersions()
-        loadFabricLoadersFor(_uiState.value.fabricTargetMcVersion)
+        loadFabricGameVersions()
     }
 
     fun dismissUpdateDialog() {
@@ -124,6 +126,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun toggleSnapshots(enabled: Boolean) {
         _uiState.update { it.copy(showSnapshots = enabled) }
+    }
+
+    fun updateVersionSearch(query: String) {
+        _uiState.update { it.copy(versionSearchQuery = query) }
     }
 
     fun selectVersion(versionId: String) {
@@ -188,9 +194,49 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         appendLog("[Auth] Switched & saved active profile: ${profile.username}")
     }
 
+    fun loadFabricGameVersions() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingFabric = true) }
+            repository.fetchFabricGameVersions().fold(
+                onSuccess = { gameVers ->
+                    val stableVers = gameVers.filter { it.stable }
+                    val listToUse = stableVers.ifEmpty { gameVers }
+                    val currentTarget = _uiState.value.fabricTargetMcVersion
+                    val resolvedTarget = if (listToUse.any { it.version == currentTarget }) {
+                        currentTarget
+                    } else {
+                        listToUse.firstOrNull()?.version ?: "1.21.10"
+                    }
+                    _uiState.update {
+                        it.copy(
+                            fabricGameVersions = listToUse,
+                            fabricTargetMcVersion = resolvedTarget
+                        )
+                    }
+                    loadFabricLoadersFor(resolvedTarget)
+                },
+                onFailure = {
+                    val fallback = listOf(
+                        FabricGameVersion("1.21.10", true),
+                        FabricGameVersion("1.21.8", true),
+                        FabricGameVersion("1.21.5", true),
+                        FabricGameVersion("1.21.4", true),
+                        FabricGameVersion("1.21.1", true),
+                        FabricGameVersion("1.20.4", true),
+                        FabricGameVersion("1.20.1", true)
+                    )
+                    _uiState.update { it.copy(fabricGameVersions = fallback) }
+                    loadFabricLoadersFor(_uiState.value.fabricTargetMcVersion)
+                }
+            )
+        }
+    }
+
     fun setFabricTargetMcVersion(mcVersion: String) {
         _uiState.update { it.copy(fabricTargetMcVersion = mcVersion) }
-        loadFabricLoadersFor(mcVersion)
+        if (mcVersion.isNotBlank()) {
+            loadFabricLoadersFor(mcVersion.trim())
+        }
     }
 
     fun selectFabricLoaderVersion(loaderVersion: String) {
@@ -214,8 +260,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 onFailure = {
                     _uiState.update {
                         it.copy(
-                            fabricLoaders = listOf(FabricLoaderVersion("0.16.9", true)),
-                            selectedFabricLoader = "0.16.9",
+                            fabricLoaders = emptyList(),
+                            selectedFabricLoader = "",
                             isLoadingFabric = false
                         )
                     }
@@ -555,11 +601,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun fallbackVersions(): List<MinecraftVersion> = listOf(
+        MinecraftVersion("1.21.10", "release", "", "2025-10-01"),
+        MinecraftVersion("1.21.8", "release", "", "2025-07-01"),
         MinecraftVersion("1.21.4", "release", "", "2024-12-03"),
         MinecraftVersion("1.21.1", "release", "", "2024-08-08"),
         MinecraftVersion("1.20.4", "release", "", "2023-12-07"),
-        MinecraftVersion("1.16.5", "release", "", "2021-01-15"),
-        MinecraftVersion("1.12.2", "release", "", "2017-09-18"),
-        MinecraftVersion("1.8.9", "release", "", "2015-12-09")
+        MinecraftVersion("1.16.5", "release", "", "2021-01-15")
     )
 }

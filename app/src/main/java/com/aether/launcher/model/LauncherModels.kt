@@ -20,6 +20,11 @@ data class MinecraftVersion(
     val loaderTag: String? = null
 )
 
+data class FabricGameVersion(
+    val version: String,
+    val stable: Boolean
+)
+
 data class FabricLoaderVersion(
     val version: String,
     val stable: Boolean
@@ -93,7 +98,7 @@ enum class LauncherThemePreset(
 }
 
 data class LaunchConfig(
-    val selectedVersion: String = "1.21.4",
+    val selectedVersion: String = "1.21.10",
     val ramAllocationMb: Int = 2048,
     val renderer: RendererBackend = RendererBackend.LTW,
     val javaRuntime: JavaRuntimeOption = JavaRuntimeOption.JRE_21,

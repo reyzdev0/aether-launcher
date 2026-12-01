@@ -4,10 +4,6 @@ import android.content.Context
 import org.json.JSONObject
 import java.io.File
 
-/**
- * Core directory architecture for Aether Launcher.
- * Supports both vanilla versions and modded profiles (Fabric, OptiFine, Forge, NeoForge) via inheritsFrom.
- */
 class AetherPaths(context: Context) {
     val rootDir: File = File(context.getExternalFilesDir(null) ?: context.filesDir, "aether_data")
     val runtimesDir: File = File(rootDir, "runtimes")

@@ -4,6 +4,7 @@ import com.aether.launcher.core.AetherPaths
 import com.aether.launcher.core.RuntimeBridge
 import com.aether.launcher.model.DownloadStageProgress
 import com.aether.launcher.model.DownloadTaskItem
+import com.aether.launcher.model.FabricGameVersion
 import com.aether.launcher.model.FabricLoaderVersion
 import com.aether.launcher.model.MinecraftVersion
 import kotlinx.coroutines.*
@@ -37,19 +38,43 @@ class MojangRepository {
                 val versionsArray = json.getJSONArray("versions")
                 val list = mutableListOf<MinecraftVersion>()
 
-                for (i in 0 until minOf(versionsArray.length(), 150)) {
+                for (i in 0 until versionsArray.length()) {
                     val item = versionsArray.getJSONObject(i)
-                    list.add(
-                        MinecraftVersion(
-                            id = item.getString("id"),
-                            type = item.getString("type"),
-                            url = item.getString("url"),
-                            releaseTime = item.getString("releaseTime").take(10)
+                    val type = item.getString("type")
+                    if (type == "release" || type == "snapshot") {
+                        list.add(
+                            MinecraftVersion(
+                                id = item.getString("id"),
+                                type = type,
+                                url = item.getString("url"),
+                                releaseTime = item.getString("releaseTime").take(10)
+                            )
                         )
-                    )
+                    }
                 }
                 Result.success(list)
             }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchFabricGameVersions(): Result<List<FabricGameVersion>> = withContext(Dispatchers.IO) {
+        try {
+            val url = "https://meta.fabricmc.net/v2/versions/game"
+            val body = fetchString(url)
+            val arr = JSONArray(body)
+            val list = mutableListOf<FabricGameVersion>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                list.add(
+                    FabricGameVersion(
+                        version = obj.getString("version"),
+                        stable = obj.optBoolean("stable", true)
+                    )
+                )
+            }
+            Result.success(list)
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -61,7 +86,7 @@ class MojangRepository {
             val body = fetchString(url)
             val arr = JSONArray(body)
             val list = mutableListOf<FabricLoaderVersion>()
-            for (i in 0 until minOf(arr.length(), 25)) {
+            for (i in 0 until minOf(arr.length(), 30)) {
                 val loaderObj = arr.getJSONObject(i).getJSONObject("loader")
                 list.add(
                     FabricLoaderVersion(
@@ -164,11 +189,18 @@ class MojangRepository {
                 onLog("[Stage 1/4] Using existing local ${version.id}.json...")
                 jsonFile.readText()
             } else {
-                if (version.url.isBlank()) {
-                    return@withContext Result.failure(Exception("Offline mode & ${version.id}.json not found locally"))
+                val resolvedUrl = if (version.url.isNotBlank()) {
+                    version.url
+                } else {
+                    onLog("[Stage 1/4] Resolving ${version.id} URL from Mojang Piston...")
+                    val allVersions = fetchVersions().getOrNull().orEmpty()
+                    allVersions.find { it.id == version.id }?.url ?: ""
+                }
+                if (resolvedUrl.isBlank()) {
+                    return@withContext Result.failure(Exception("Version ${version.id} not found on Mojang server"))
                 }
                 onLog("[Stage 1/4] Fetching ${version.id}.json metadata...")
-                fetchString(version.url).also { jsonFile.writeText(it) }
+                fetchString(resolvedUrl).also { jsonFile.writeText(it) }
             }
             val metaJson = JSONObject(metaBody)
 

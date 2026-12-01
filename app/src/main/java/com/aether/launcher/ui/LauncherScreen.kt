@@ -90,6 +90,7 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
                 1 -> CompactVersionsTab(
                     state = state,
                     elevatedColor = surfaceElevated,
+                    onSearchChange = viewModel::updateVersionSearch,
                     onToggleSnapshots = viewModel::toggleSnapshots,
                     onSelectVersion = viewModel::selectVersion,
                     onDownloadVersion = viewModel::downloadFullVersion,
@@ -105,6 +106,7 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
                     onSelectTargetMc = viewModel::setFabricTargetMcVersion,
                     onSelectLoader = viewModel::selectFabricLoaderVersion,
                     onInstallFabric = viewModel::installFabric,
+                    onRefreshFabricVersions = viewModel::loadFabricGameVersions,
                     onImportMod = viewModel::importModFromUri,
                     onToggleMod = viewModel::toggleModEnabled,
                     onDeleteMod = viewModel::deleteMod,
@@ -366,7 +368,7 @@ private fun CompactHomeTab(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text("SYSTEM & MODLOADER CONSOLE", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                Text("inheritsFrom Ready", color = secondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                Text("Fabric Meta Live", color = secondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
             }
             Spacer(Modifier.height(4.dp))
             LazyColumn(state = logListState, modifier = Modifier.fillMaxSize()) {
@@ -459,6 +461,7 @@ private fun CompactHomeTab(
 private fun CompactVersionsTab(
     state: LauncherUiState,
     elevatedColor: Color,
+    onSearchChange: (String) -> Unit,
     onToggleSnapshots: (Boolean) -> Unit,
     onSelectVersion: (String) -> Unit,
     onDownloadVersion: (String) -> Unit,
@@ -466,28 +469,46 @@ private fun CompactVersionsTab(
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
-    val vanillaFiltered = remember(state.versions, state.showSnapshots) {
-        if (state.showSnapshots) state.versions else state.versions.filter { it.type == "release" }
+    val query = state.versionSearchQuery.trim()
+
+    val vanillaFiltered = remember(state.versions, state.showSnapshots, query) {
+        state.versions.filter { v ->
+            val typeOk = state.showSnapshots || v.type == "release"
+            val queryOk = query.isEmpty() || v.id.contains(query, ignoreCase = true)
+            typeOk && queryOk
+        }
     }
-    val combinedList = remember(state.localModdedVersions, vanillaFiltered) {
-        state.localModdedVersions + vanillaFiltered
+    val moddedFiltered = remember(state.localModdedVersions, query) {
+        if (query.isEmpty()) state.localModdedVersions
+        else state.localModdedVersions.filter { it.id.contains(query, ignoreCase = true) }
+    }
+    val combinedList = remember(moddedFiltered, vanillaFiltered) {
+        moddedFiltered + vanillaFiltered
     }
 
-    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Versions & Modded Profiles (Fabric / OptiFine / Vanilla)", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+            Text("Versions (${combinedList.size})", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Snapshots", color = TextSecondary, fontSize = 11.sp)
+                OutlinedTextField(
+                    value = state.versionSearchQuery,
+                    onValueChange = onSearchChange,
+                    placeholder = { Text("Cari 1.21.10...", fontSize = 10.sp) },
+                    singleLine = true,
+                    textStyle = LocalTextStyle.current.copy(fontSize = 11.sp),
+                    modifier = Modifier.width(135.dp).height(44.dp)
+                )
+                Text("Snapshots", color = TextSecondary, fontSize = 10.sp)
                 Switch(
                     checked = state.showSnapshots,
                     onCheckedChange = onToggleSnapshots,
-                    modifier = Modifier.height(24.dp)
+                    modifier = Modifier.height(22.dp)
                 )
-                IconButton(onClick = onRefresh, modifier = Modifier.size(28.dp)) {
+                IconButton(onClick = onRefresh, modifier = Modifier.size(26.dp)) {
                     Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = primary, modifier = Modifier.size(16.dp))
                 }
             }
@@ -573,6 +594,7 @@ private fun CompactModsAndLoadersTab(
     onSelectTargetMc: (String) -> Unit,
     onSelectLoader: (String) -> Unit,
     onInstallFabric: () -> Unit,
+    onRefreshFabricVersions: () -> Unit,
     onImportMod: (android.net.Uri) -> Unit,
     onToggleMod: (ModItem) -> Unit,
     onDeleteMod: (ModItem) -> Unit,
@@ -580,7 +602,6 @@ private fun CompactModsAndLoadersTab(
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
-    val popularMcVersions = listOf("1.21.4", "1.21.1", "1.20.4", "1.20.1", "1.19.4", "1.18.2", "1.16.5")
 
     val jarPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -613,28 +634,47 @@ private fun CompactModsAndLoadersTab(
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = primary, modifier = Modifier.size(16.dp))
                     Text("Fabric Loader Auto-Installer", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
-                StatusPill(text = "FABRIC META API", color = primary)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    StatusPill(text = "FABRIC META LIVE", color = primary)
+                    IconButton(onClick = onRefreshFabricVersions, modifier = Modifier.size(22.dp)) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Reload Fabric Versions", tint = primary, modifier = Modifier.size(14.dp))
+                    }
+                }
             }
 
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("MC:", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                popularMcVersions.forEach { mcVer ->
-                    val selected = state.fabricTargetMcVersion == mcVer
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (selected) primary.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.25f))
-                            .border(1.dp, if (selected) primary else Color.Transparent, RoundedCornerShape(6.dp))
-                            .clickable { onSelectTargetMc(mcVer) }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(mcVer, color = if (selected) primary else TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                OutlinedTextField(
+                    value = state.fabricTargetMcVersion,
+                    onValueChange = onSelectTargetMc,
+                    label = { Text("MC Version (e.g. 1.21.10)", fontSize = 9.sp) },
+                    singleLine = true,
+                    textStyle = LocalTextStyle.current.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                    modifier = Modifier.width(155.dp)
+                )
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    state.fabricGameVersions.take(20).forEach { gameVer ->
+                        val selected = state.fabricTargetMcVersion == gameVer.version
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (selected) primary.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.25f))
+                                .border(1.dp, if (selected) primary else Color.Transparent, RoundedCornerShape(6.dp))
+                                .clickable { onSelectTargetMc(gameVer.version) }
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                        ) {
+                            Text(gameVer.version, color = if (selected) primary else TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -645,7 +685,9 @@ private fun CompactModsAndLoadersTab(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (state.isLoadingFabric) {
-                    Text("Fetching Fabric loaders...", color = TextSecondary, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                    Text("Fetching Fabric loaders for ${state.fabricTargetMcVersion}...", color = TextSecondary, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                } else if (state.fabricLoaders.isEmpty()) {
+                    Text("No Fabric loader found for '${state.fabricTargetMcVersion}'", color = Color(0xFFF59E0B), fontSize = 10.sp, modifier = Modifier.weight(1f))
                 } else {
                     Row(
                         modifier = Modifier
@@ -653,7 +695,7 @@ private fun CompactModsAndLoadersTab(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        state.fabricLoaders.take(6).forEach { loader ->
+                        state.fabricLoaders.take(8).forEach { loader ->
                             val selected = state.selectedFabricLoader == loader.version
                             Box(
                                 modifier = Modifier
@@ -773,7 +815,7 @@ private fun CompactModsAndLoadersTab(
         ) {
             Text("OPTIFINE / FORGE / NEOFORGE GUIDE", color = primary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             Text("• OptiFine (Fabric): Import OptiFine_HD_U.jar + OptiFabric.jar lewat tombol '+ Import .jar' di atas.", color = TextSecondary, fontSize = 10.sp)
-            Text("• OptiFine / Forge Profile: Copy folder profil (misal 1.20.4-OptiFine_HD_U_I7) ke $pathsSummary/minecraft/versions/ lalu pilih di tab Versions.", color = TextSecondary, fontSize = 10.sp)
+            Text("• OptiFine / Forge Profile: Copy folder profil ke $pathsSummary/minecraft/versions/ lalu pilih di tab Versions.", color = TextSecondary, fontSize = 10.sp)
         }
     }
 }

@@ -23,7 +23,7 @@ class PrefsManager(context: Context) {
 
         val glassOpacity = prefs.getFloat("glass_opacity", 0.85f)
 
-        val selectedVersion = prefs.getString("selected_version", "1.21.4") ?: "1.21.4"
+        val selectedVersion = prefs.getString("selected_version", "1.21.10") ?: "1.21.10"
         val ramMb = prefs.getInt("ram_mb", 2048)
 
         val rendererName = prefs.getString("renderer", RendererBackend.LTW.name)

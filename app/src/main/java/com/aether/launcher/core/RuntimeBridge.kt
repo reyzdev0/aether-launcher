@@ -5,10 +5,6 @@ import com.aether.launcher.model.PlayerProfile
 import org.json.JSONObject
 import java.io.File
 
-/**
- * Native execution contract for JRE ARM64 + LWJGL3 + Graphics Renderer.
- * Supports full inheritsFrom resolution for Fabric, OptiFine, Forge, and NeoForge profiles.
- */
 object RuntimeBridge {
 
     data class EnvironmentSpec(
