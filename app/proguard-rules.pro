@@ -1,1 +1,1 @@
-# Keep app rules here when minification is enabled.
+# Add project specific ProGuard rules here.

@@ -1,43 +1,16 @@
-# AETHER OS
+# Aether Launcher (`com.aether.launcher`)
 
-AETHER OS is a modern, portrait-first Android application that simulates a mobile operating-system experience. It runs **inside Android** and does not replace or modify the host operating system.
+Modern Android Minecraft: Java Edition Launcher starter built with **Kotlin** and **Jetpack Compose (Material 3)**.
 
-## Features
+## Included Features
+- **Landscape Gaming Dashboard**: Sidebar navigation rail, live console output, and launch progress pipeline.
+- **Live Mojang Version Manifest**: Fetches official `release` and `snapshot` versions directly from `piston-meta.mojang.com`.
+- **Engine & JVM Settings**: RAM allocation slider (1GB–8GB), Graphics Renderer switcher (`GL4ES`, `Zink`, `ANGLE`), Java Runtime selector (`JRE 8 / 17 / 21`), resolution scaling, and custom JVM flags.
+- **Account Manager**: Switch between Offline/Local profiles and Microsoft account placeholders.
+- **GitHub Actions Ready**: Pre-configured `.github/workflows/build.yml` that builds `app-debug.apk` without SDK setup errors.
 
-- Premium dark/light interface with AETHER gradient home screen
-- App drawer with live search
-- Local Notes with persistent storage
-- File picker integration for documents, images and audio
-- Calculator with arithmetic expressions and parentheses
-- Clock and links to native alarm/timer apps
-- Browser hand-off to the installed browser
-- Settings, theme preference and device information
-- Demo AETHER Store and System Monitor
-- GitHub Actions workflow that builds and uploads the APK
-
-## Build locally
-
-Requirements: JDK 17, Android SDK Platform 35, Android Build Tools 35.0.0, Gradle 8.9.
-
-```bash
-gradle assembleDebug
-```
-
-APK output:
-
-`app/build/outputs/apk/debug/app-debug.apk`
-
-## Build on GitHub
-
-1. Create a GitHub repository and upload the contents of this project.
-2. Push to `main` or `master`, or open **Actions → Build AETHER OS APK → Run workflow**.
-3. Open the completed workflow run.
-4. Download the `AETHER-OS-debug` artifact.
-
-## Package
-
-`com.aether.os`
-
-## Notes
-
-Some apps intentionally hand off to Android system apps (browser, calendar, alarm, document picker). The Store is demo content and does not install packages. AETHER OS does not request broad storage permissions; it uses Android's Storage Access Framework.
+## Next Steps for Native Execution
+To run actual Minecraft Java `.jar` files on Android, integrate:
+1. **ARM64 OpenJDK Runtime** (JRE 8/17/21 extracted into `filesDir/runtimes`).
+2. **LWJGL3 Android Port + GL4ES / Zink** native `.so` libraries via JNI (`SurfaceView`).
+3. **Microsoft OAuth2 (MSA -> Xbox Live -> XSTS -> Minecraft Token)** authentication flow.
