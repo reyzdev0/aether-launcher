@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aether.launcher.core.AetherPaths
+import com.aether.launcher.core.PrefsManager
 import com.aether.launcher.core.RuntimeBridge
 import com.aether.launcher.model.*
 import com.aether.launcher.network.MojangRepository
@@ -34,11 +35,24 @@ data class LauncherUiState(
     val downloadStage: DownloadStageProgress? = null,
     val progress: Float = 0f,
     val statusText: String = "Idle • Ready",
-    val consoleLogs: List<String> = emptyList()
+    val consoleLogs: List<String> = emptyList(),
+    val announcement: UpdateAnnouncement = UpdateAnnouncement(
+        versionCode = 6,
+        versionName = "v0.3.3",
+        title = "Persistent Settings & What's New",
+        date = "Dec 2026",
+        highlights = listOf(
+            "Tema launcher, card opacity, renderer (LTW/Zink/GL4ES), RAM, dan akun kini tersimpan permanen saat relog.",
+            "Popup & banner pengumuman update otomatis muncul setiap versi baru terinstal.",
+            "Mendukung direct update APK tanpa uninstall (aether-signing.jks)."
+        )
+    ),
+    val showUpdateDialog: Boolean = false
 )
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
     val paths = AetherPaths(application.applicationContext)
+    private val prefsManager = PrefsManager(application.applicationContext)
     private val repository = MojangRepository()
     private var activeJob: Job? = null
 
@@ -46,7 +60,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
 
     init {
+        val saved = prefsManager.loadAll()
+        val currentAnnouncement = _uiState.value.announcement
+        val shouldShowPopup = saved.lastSeenVersionCode < currentAnnouncement.versionCode
+
+        _uiState.update {
+            it.copy(
+                themePreset = saved.themePreset,
+                glassOpacity = saved.glassOpacity,
+                config = saved.config,
+                profiles = saved.profiles,
+                currentProfile = saved.currentProfile,
+                showUpdateDialog = shouldShowPopup
+            )
+        }
+
         val created = paths.ensureStructure()
+        appendLog("[Core] Loaded saved theme (${saved.themePreset.title}) & config (${saved.config.renderer.shortName}).")
         appendLog("[Core] Storage path: ${paths.rootDir.absolutePath}")
         if (created.isNotEmpty()) {
             appendLog("[Core] Initialized folders: ${created.joinToString()}")
@@ -55,16 +85,28 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         loadMojangVersions()
     }
 
+    fun dismissUpdateDialog() {
+        val code = _uiState.value.announcement.versionCode
+        prefsManager.markUpdateSeen(code)
+        _uiState.update { it.copy(showUpdateDialog = false) }
+    }
+
+    fun openUpdateDialog() {
+        _uiState.update { it.copy(showUpdateDialog = true) }
+    }
+
     fun selectTab(index: Int) {
         _uiState.update { it.copy(activeTab = index) }
     }
 
     fun setThemePreset(preset: LauncherThemePreset) {
+        prefsManager.saveTheme(preset)
         _uiState.update { it.copy(themePreset = preset) }
-        appendLog("[Theme] Switched theme to ${preset.title}")
+        appendLog("[Theme] Saved theme: ${preset.title}")
     }
 
     fun setGlassOpacity(opacity: Float) {
+        prefsManager.saveGlassOpacity(opacity)
         _uiState.update { it.copy(glassOpacity = opacity) }
     }
 
@@ -73,50 +115,65 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun selectVersion(versionId: String) {
+        val newConfig = _uiState.value.config.copy(selectedVersion = versionId)
+        prefsManager.saveConfig(newConfig)
         _uiState.update {
             it.copy(
-                config = it.config.copy(selectedVersion = versionId),
+                config = newConfig,
                 activeTab = 0
             )
         }
         refreshInstalledVersions()
-        appendLog("[Version] Selected $versionId")
+        appendLog("[Version] Selected & saved $versionId")
     }
 
     fun updateRam(ramMb: Int) {
-        _uiState.update { it.copy(config = it.config.copy(ramAllocationMb = ramMb)) }
+        val newConfig = _uiState.value.config.copy(ramAllocationMb = ramMb)
+        prefsManager.saveConfig(newConfig)
+        _uiState.update { it.copy(config = newConfig) }
     }
 
     fun updateRenderer(renderer: RendererBackend) {
-        _uiState.update { it.copy(config = it.config.copy(renderer = renderer)) }
-        appendLog("[Renderer] Selected ${renderer.fullName}")
+        val newConfig = _uiState.value.config.copy(renderer = renderer)
+        prefsManager.saveConfig(newConfig)
+        _uiState.update { it.copy(config = newConfig) }
+        appendLog("[Renderer] Saved ${renderer.fullName}")
     }
 
     fun updateJavaRuntime(runtime: JavaRuntimeOption) {
-        _uiState.update { it.copy(config = it.config.copy(javaRuntime = runtime)) }
-        appendLog("[Runtime] Selected ${runtime.label}")
+        val newConfig = _uiState.value.config.copy(javaRuntime = runtime)
+        prefsManager.saveConfig(newConfig)
+        _uiState.update { it.copy(config = newConfig) }
+        appendLog("[Runtime] Saved ${runtime.label}")
     }
 
     fun updateResolutionScale(scale: Float) {
-        _uiState.update { it.copy(config = it.config.copy(resolutionScale = scale)) }
+        val newConfig = _uiState.value.config.copy(resolutionScale = scale)
+        prefsManager.saveConfig(newConfig)
+        _uiState.update { it.copy(config = newConfig) }
     }
 
     fun updateJvmArgs(args: String) {
-        _uiState.update { it.copy(config = it.config.copy(jvmArgs = args)) }
+        val newConfig = _uiState.value.config.copy(jvmArgs = args)
+        prefsManager.saveConfig(newConfig)
+        _uiState.update { it.copy(config = newConfig) }
     }
 
     fun addOfflineAccount(username: String) {
         if (username.isBlank()) return
         val profile = PlayerProfile(username.trim(), AccountType.OFFLINE)
+        val updatedProfiles = _uiState.value.profiles + profile
+        prefsManager.saveProfiles(updatedProfiles, profile)
         _uiState.update {
-            it.copy(profiles = it.profiles + profile, currentProfile = profile)
+            it.copy(profiles = updatedProfiles, currentProfile = profile)
         }
-        appendLog("[Auth] Added offline account: ${profile.username}")
+        appendLog("[Auth] Added & saved offline account: ${profile.username}")
     }
 
     fun switchProfile(profile: PlayerProfile) {
+        prefsManager.saveProfiles(_uiState.value.profiles, profile)
         _uiState.update { it.copy(currentProfile = profile) }
-        appendLog("[Auth] Active profile: ${profile.username}")
+        appendLog("[Auth] Switched & saved active profile: ${profile.username}")
     }
 
     fun refreshInstalledVersions() {

@@ -58,9 +58,11 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
             activeTab = state.activeTab,
             onTabSelected = viewModel::selectTab,
             profile = state.currentProfile,
+            versionName = state.announcement.versionName,
             surfaceColor = surface,
             elevatedColor = surfaceElevated,
-            onProfileClick = { showAccountDialog = true }
+            onProfileClick = { showAccountDialog = true },
+            onAnnouncementClick = viewModel::openUpdateDialog
         )
 
         Box(
@@ -79,7 +81,8 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
                     onPrimaryAction = viewModel::downloadOrLaunch,
                     onCancelAction = viewModel::cancelActiveTask,
                     onOpenVersions = { viewModel.selectTab(1) },
-                    onOpenSettings = { viewModel.selectTab(3) }
+                    onOpenSettings = { viewModel.selectTab(3) },
+                    onOpenAnnouncement = viewModel::openUpdateDialog
                 )
                 1 -> CompactVersionsTab(
                     state = state,
@@ -123,6 +126,14 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
             }
         )
     }
+
+    if (state.showUpdateDialog) {
+        UpdateAnnouncementDialog(
+            announcement = state.announcement,
+            elevatedColor = surfaceElevated,
+            onDismiss = viewModel::dismissUpdateDialog
+        )
+    }
 }
 
 @Composable
@@ -130,9 +141,11 @@ private fun CompactSidebar(
     activeTab: Int,
     onTabSelected: (Int) -> Unit,
     profile: PlayerProfile,
+    versionName: String,
     surfaceColor: Color,
     elevatedColor: Color,
-    onProfileClick: () -> Unit
+    onProfileClick: () -> Unit,
+    onAnnouncementClick: () -> Unit
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
@@ -150,7 +163,11 @@ private fun CompactSidebar(
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onAnnouncementClick() }
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -162,10 +179,11 @@ private fun CompactSidebar(
                     Icon(Icons.Rounded.Bolt, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
                 }
                 Spacer(Modifier.width(7.dp))
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text("AETHER", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, color = TextPrimary, letterSpacing = 0.8.sp)
-                    Text("v0.3.2 SYNC", fontSize = 9.sp, color = primary, fontWeight = FontWeight.Bold)
+                    Text("$versionName • NEW", fontSize = 9.sp, color = primary, fontWeight = FontWeight.Bold)
                 }
+                Icon(Icons.Rounded.Campaign, contentDescription = "News", tint = primary, modifier = Modifier.size(14.dp))
             }
 
             HorizontalDivider(color = Color.White.copy(alpha = 0.06f), modifier = Modifier.padding(vertical = 2.dp))
@@ -232,7 +250,8 @@ private fun CompactHomeTab(
     onPrimaryAction: () -> Unit,
     onCancelAction: () -> Unit,
     onOpenVersions: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenAnnouncement: () -> Unit
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
@@ -246,7 +265,34 @@ private fun CompactHomeTab(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Slim Update Announcement Ticker Banner
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(primary.copy(alpha = 0.12f))
+                .border(1.dp, primary.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
+                .clickable { onOpenAnnouncement() }
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                StatusPill(text = "UPDATE ${state.announcement.versionName}", color = primary)
+                Text(
+                    text = state.announcement.title,
+                    color = TextPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text("Changelog >", color = primary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        }
+
+        // Main Version & Engine Banner
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -288,6 +334,7 @@ private fun CompactHomeTab(
             }
         }
 
+        // Console Log
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -302,7 +349,7 @@ private fun CompactHomeTab(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text("SYSTEM & DOWNLOAD CONSOLE", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                Text("SHA-1 Verified Pipeline", color = secondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                Text("Auto-Save Active", color = secondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
             }
             Spacer(Modifier.height(4.dp))
             LazyColumn(state = logListState, modifier = Modifier.fillMaxSize()) {
@@ -323,6 +370,7 @@ private fun CompactHomeTab(
             }
         }
 
+        // Bottom Action Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -574,7 +622,14 @@ private fun CompactSettingsAndThemeTab(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("Renderer, Engine & Launcher Theme", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Renderer, Engine & Launcher Theme", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+            StatusPill(text = "AUTO-SAVED", color = MaterialTheme.colorScheme.secondary)
+        }
 
         Column(
             modifier = Modifier
@@ -813,6 +868,56 @@ private fun AccountDialog(
         dismissButton = {
             TextButton(onClick = onDismiss, modifier = Modifier.height(32.dp)) {
                 Text("Close", fontSize = 11.sp)
+            }
+        }
+    )
+}
+
+@Composable
+private fun UpdateAnnouncementDialog(
+    announcement: UpdateAnnouncement,
+    elevatedColor: Color,
+    onDismiss: () -> Unit
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.NewReleases, contentDescription = null, tint = primary, modifier = Modifier.size(20.dp))
+                Column {
+                    Text("What's New in ${announcement.versionName}", color = TextPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                    Text("${announcement.title} • ${announcement.date}", color = primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(elevatedColor)
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                announcement.highlights.forEach { item ->
+                    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("•", color = secondary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text(item, color = TextPrimary, fontSize = 11.sp, lineHeight = 15.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = Color.Black),
+                modifier = Modifier.height(32.dp)
+            ) {
+                Text("Got It", fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
         }
     )

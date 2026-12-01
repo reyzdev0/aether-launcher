@@ -36,6 +36,14 @@ data class DownloadStageProgress(
     val downloadedBytes: Long
 )
 
+data class UpdateAnnouncement(
+    val versionCode: Int,
+    val versionName: String,
+    val title: String,
+    val date: String,
+    val highlights: List<String>
+)
+
 enum class RendererBackend(
     val shortName: String,
     val fullName: String,
