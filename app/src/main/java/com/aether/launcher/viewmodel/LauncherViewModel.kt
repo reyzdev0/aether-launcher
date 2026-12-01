@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class LauncherUiState(
-    val activeTab: Int = 0, // 0: Home, 1: Versions, 2: Mods & Controls, 3: Settings & Theme
+    val activeTab: Int = 0,
     val themePreset: LauncherThemePreset = LauncherThemePreset.AETHER_CYBER,
     val glassOpacity: Float = 0.85f,
     val currentProfile: PlayerProfile = PlayerProfile("AetherPlayer", AccountType.OFFLINE),
@@ -47,9 +47,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     init {
         val created = paths.ensureStructure()
-        appendLog("[Core] AetherPaths initialized at ${paths.rootDir.absolutePath}")
+        appendLog("[Core] Storage path: ${paths.rootDir.absolutePath}")
         if (created.isNotEmpty()) {
-            appendLog("[Core] Created directories: ${created.joinToString()}")
+            appendLog("[Core] Initialized folders: ${created.joinToString()}")
         }
         refreshInstalledVersions()
         loadMojangVersions()
@@ -79,6 +79,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 activeTab = 0
             )
         }
+        refreshInstalledVersions()
         appendLog("[Version] Selected $versionId")
     }
 
@@ -118,7 +119,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         appendLog("[Auth] Active profile: ${profile.username}")
     }
 
-    private fun refreshInstalledVersions() {
+    fun refreshInstalledVersions() {
         val dirs = paths.versionsDir.listFiles()?.filter { it.isDirectory } ?: emptyList()
         val completeSet = mutableSetOf<String>()
         val partialSet = mutableSetOf<String>()
@@ -175,7 +176,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     isBusy = true,
                     progress = 0.02f,
                     downloadStage = null,
-                    statusText = "Starting full download for $versionId..."
+                    statusText = "Verifying / syncing $versionId..."
                 )
             }
 
@@ -220,7 +221,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                             isBusy = false,
                             downloadStage = null,
                             progress = 0f,
-                            statusText = "Interrupted: ${err.message} (Tap Download to resume)"
+                            statusText = "Interrupted: ${err.message} (Tap Resume)"
                         )
                     }
                 }

@@ -1,12 +1,7 @@
-# Aether Launcher v0.3 (`com.aether.launcher`)
+# Aether Launcher v0.3.2 (`com.aether.launcher`)
 
-Full Asset & Library Downloader Foundation + Compact Modern UI.
+Persistent APK Signing + Full Mojang Downloader + External Storage Support.
 
-## What's New in v3
-- **4-Stage Full Minecraft Downloader (`MojangRepository.kt`)**:
-  1. Fetches `{version}.json` metadata from Mojang Piston API.
-  2. Downloads and verifies `{version}.jar` with SHA-1 checksums.
-  3. Filters Java libraries using OS rules (`linux` / JVM) and downloads them concurrently (6 parallel workers) into `/minecraft/libraries`.
-  4. Downloads the Asset Index JSON and syncs thousands of game assets (sounds, textures, languages) concurrently (8 parallel workers) into `/minecraft/assets/objects`.
-- **Smart Resume & SHA-1 Verification**: If a download is cancelled or interrupted, already-verified files are skipped automatically when you tap **RESUME**.
-- **Automatic Classpath Builder (`RuntimeBridge.kt`)**: Dynamically constructs the full `-cp` argument containing all downloaded libraries + `client.jar` plus `--assetIndex`.
+## What's New in v3.2
+- **Persistent APK Signing (`app/aether-signing.jks`)**: Every build from GitHub Actions uses the exact same signing key so you can install future builds directly as an **Update** over the installed app without uninstalling or losing downloaded game files.
+- **External Data Folder (`/Android/data/com.aether.launcher/files/aether_data/`)**: Copy existing `versions/`, `libraries/`, and `assets/` folders from other launchers directly via ZArchiver or MT Manager.

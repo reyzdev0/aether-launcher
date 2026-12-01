@@ -12,17 +12,30 @@ android {
         applicationId = "com.aether.launcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0-downloader"
+        versionCode = 5
+        versionName = "0.3.2-persistent-sign"
 
         vectorDrawables {
             useSupportLibrary = true
         }
     }
 
+    signingConfigs {
+        create("persistentDebug") {
+            storeFile = file("aether-signing.jks")
+            storePassword = "aether123456"
+            keyAlias = "aetherkey"
+            keyPassword = "aether123456"
+        }
+    }
+
     buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("persistentDebug")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("persistentDebug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

@@ -87,7 +87,10 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
                     onToggleSnapshots = viewModel::toggleSnapshots,
                     onSelectVersion = viewModel::selectVersion,
                     onDownloadVersion = viewModel::downloadFullVersion,
-                    onRefresh = viewModel::loadMojangVersions
+                    onRefresh = {
+                        viewModel.refreshInstalledVersions()
+                        viewModel.loadMojangVersions()
+                    }
                 )
                 2 -> CompactModulesTab(elevatedColor = surfaceElevated, pathsSummary = viewModel.paths.rootDir.absolutePath)
                 3 -> CompactSettingsAndThemeTab(
@@ -161,7 +164,7 @@ private fun CompactSidebar(
                 Spacer(Modifier.width(7.dp))
                 Column {
                     Text("AETHER", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, color = TextPrimary, letterSpacing = 0.8.sp)
-                    Text("v0.3 ENGINE", fontSize = 9.sp, color = primary, fontWeight = FontWeight.Bold)
+                    Text("v0.3.2 SYNC", fontSize = 9.sp, color = primary, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -244,7 +247,6 @@ private fun CompactHomeTab(
     }
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Top Info Strip
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -269,7 +271,7 @@ private fun CompactHomeTab(
                     )
                     when {
                         isInstalled -> StatusPill("FULL VERIFIED", secondary)
-                        isPartial -> StatusPill("PARTIAL / RESUME", Color(0xFF38BDF8))
+                        isPartial -> StatusPill("PARTIAL / VERIFY", Color(0xFF38BDF8))
                         else -> StatusPill("NOT INSTALLED", Color(0xFFF59E0B))
                     }
                 }
@@ -286,7 +288,6 @@ private fun CompactHomeTab(
             }
         }
 
-        // System & Download Console
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -322,7 +323,6 @@ private fun CompactHomeTab(
             }
         }
 
-        // Bottom Action Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -380,7 +380,7 @@ private fun CompactHomeTab(
                     text = when {
                         state.isBusy -> "SYNCING..."
                         isInstalled -> "PLAY"
-                        isPartial -> "RESUME"
+                        isPartial -> "VERIFY / RESUME"
                         else -> "INSTALL"
                     },
                     fontWeight = FontWeight.ExtraBold,
@@ -494,12 +494,12 @@ private fun CompactModulesTab(elevatedColor: Color, pathsSummary: String) {
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("Foundation Modules & Storage", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+        Text("Foundation Modules & External Storage", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ModuleMiniCard(
                 title = "Full Mojang Sync",
-                desc = "Parallel multi-threaded downloader dengan verifikasi SHA-1 untuk libraries & assets.",
+                desc = "Parallel multi-threaded downloader + SHA-1 verifier untuk file hasil copy launcher lain.",
                 badge = "ACTIVE",
                 badgeColor = secondary,
                 elevatedColor = elevatedColor,
@@ -523,11 +523,11 @@ private fun CompactModulesTab(elevatedColor: Color, pathsSummary: String) {
                 .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text("ACTIVE SANDBOX PATHS", color = primary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            Text("Root: $pathsSummary", color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-            Text("• /minecraft/libraries   -> Dependensi LWJGL, Netty, Guava, Authlib", color = TextSecondary, fontSize = 10.sp)
-            Text("• /minecraft/assets      -> Asset Index & Objects (SHA-1 hashed)", color = TextSecondary, fontSize = 10.sp)
-            Text("• /runtimes/jre21-arm64  -> Tempat ekstrak OpenJDK ARM64", color = TextSecondary, fontSize = 10.sp)
+            Text("EXTERNAL STORAGE PATH (COPY VIA ZARCHIVER)", color = primary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text(pathsSummary, color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+            Text("• /minecraft/versions    -> Paste folder versi (misal 1.20.4) ke sini", color = TextSecondary, fontSize = 10.sp)
+            Text("• /minecraft/libraries   -> Paste folder libraries dari launcher lain", color = TextSecondary, fontSize = 10.sp)
+            Text("• /minecraft/assets      -> Paste folder assets (indexes & objects)", color = TextSecondary, fontSize = 10.sp)
         }
     }
 }

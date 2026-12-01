@@ -138,7 +138,6 @@ object RuntimeBridge {
                 true
             } else {
                 val osName = osObj.optString("name", "")
-                // On Android (Linux kernel), Mojang 'linux' Java libraries are compatible; skip windows/osx natives
                 osName.equals("linux", ignoreCase = true)
             }
             if (matches) {

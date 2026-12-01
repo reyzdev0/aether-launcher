@@ -53,13 +53,6 @@ class MojangRepository {
         }
     }
 
-    /**
-     * Full 4-Stage Minecraft Downloader:
-     * 1. Version JSON Metadata
-     * 2. Client JAR (SHA-1 verified)
-     * 3. Libraries (filtered by Linux/JVM rules, parallel 6 workers)
-     * 4. Asset Index & Asset Objects (sounds, lang, textures, parallel 8 workers)
-     */
     suspend fun downloadFullVersion(
         version: MinecraftVersion,
         paths: AetherPaths,
@@ -67,21 +60,22 @@ class MojangRepository {
         onProgress: (DownloadStageProgress) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            if (version.url.isBlank()) {
-                return@withContext Result.failure(Exception("Offline mode: version URL unavailable"))
-            }
-
             val totalBytes = AtomicLong(0L)
-
-            // STAGE 1: Metadata JSON
-            onProgress(DownloadStageProgress("Metadata", 0.03f, "${version.id}.json", 0, 1, 0L))
-            onLog("[Stage 1/4] Fetching ${version.id}.json metadata...")
-            val metaBody = fetchString(version.url)
             val jsonFile = paths.getVersionJsonFile(version.id)
-            jsonFile.writeText(metaBody)
+
+            onProgress(DownloadStageProgress("Metadata", 0.03f, "${version.id}.json", 0, 1, 0L))
+            val metaBody = if (jsonFile.exists() && version.url.isBlank()) {
+                onLog("[Stage 1/4] Using existing local ${version.id}.json...")
+                jsonFile.readText()
+            } else {
+                if (version.url.isBlank()) {
+                    return@withContext Result.failure(Exception("Offline mode & ${version.id}.json not found locally"))
+                }
+                onLog("[Stage 1/4] Fetching ${version.id}.json metadata...")
+                fetchString(version.url).also { jsonFile.writeText(it) }
+            }
             val metaJson = JSONObject(metaBody)
 
-            // STAGE 2: Client JAR
             val clientObj = metaJson.getJSONObject("downloads").getJSONObject("client")
             val clientUrl = clientObj.getString("url")
             val clientSha1 = clientObj.optString("sha1", "")
@@ -89,14 +83,13 @@ class MojangRepository {
             val jarFile = paths.getVersionJarFile(version.id)
 
             onProgress(DownloadStageProgress("Client JAR", 0.08f, "${version.id}.jar", 0, 1, totalBytes.get()))
-            onLog("[Stage 2/4] Downloading ${version.id}.jar (${clientSize / (1024 * 1024)} MB)...")
+            onLog("[Stage 2/4] Verifying / downloading ${version.id}.jar (${clientSize / (1024 * 1024)} MB)...")
             downloadSingleFileWithRetry(
                 task = DownloadTaskItem(clientUrl, jarFile.absolutePath, clientSha1, clientSize, "${version.id}.jar"),
                 bytesCounter = totalBytes
             )
             onProgress(DownloadStageProgress("Client JAR", 0.22f, "${version.id}.jar", 1, 1, totalBytes.get()))
 
-            // STAGE 3: Libraries
             val libTasks = mutableListOf<DownloadTaskItem>()
             val libsArray = metaJson.optJSONArray("libraries")
             if (libsArray != null) {
@@ -132,14 +125,17 @@ class MojangRepository {
                 onProgress = onProgress
             )
 
-            // STAGE 4: Asset Index & Objects
             val assetIndexObj = metaJson.getJSONObject("assetIndex")
             val assetIndexId = assetIndexObj.getString("id")
             val assetIndexUrl = assetIndexObj.getString("url")
+            val assetIndexFile = paths.getAssetIndexFile(assetIndexId)
 
-            onLog("[Stage 4/4] Fetching asset index '$assetIndexId'...")
-            val assetIndexBody = fetchString(assetIndexUrl)
-            paths.getAssetIndexFile(assetIndexId).writeText(assetIndexBody)
+            onLog("[Stage 4/4] Loading asset index '$assetIndexId'...")
+            val assetIndexBody = if (assetIndexFile.exists() && version.url.isBlank()) {
+                assetIndexFile.readText()
+            } else {
+                fetchString(assetIndexUrl).also { assetIndexFile.writeText(it) }
+            }
 
             val objectsJson = JSONObject(assetIndexBody).getJSONObject("objects")
             val assetTasks = mutableListOf<DownloadTaskItem>()
@@ -174,13 +170,13 @@ class MojangRepository {
                 onProgress = onProgress
             )
 
-            // Mark version as 100% complete
-            paths.getVersionCompleteMarker(version.id).writeText(
-                "version=${version.id}
-libraries=${libTasks.size}
-assets=${assetTasks.size}
-"
-            )
+            val markerContent = buildString {
+                appendLine("version=${version.id}")
+                appendLine("libraries=${libTasks.size}")
+                appendLine("assets=${assetTasks.size}")
+            }
+            paths.getVersionCompleteMarker(version.id).writeText(markerContent)
+
             onProgress(
                 DownloadStageProgress(
                     stageName = "Complete",
@@ -248,7 +244,6 @@ assets=${assetTasks.size}
         val destFile = File(task.destinationPath)
         destFile.parentFile?.mkdirs()
 
-        // Skip download if file already exists and passes SHA-1 verification
         if (destFile.exists() && destFile.length() > 0L) {
             if (task.sha1.isEmpty() || verifySha1(destFile, task.sha1)) {
                 return

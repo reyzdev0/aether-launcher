@@ -28,7 +28,7 @@ data class DownloadTaskItem(
 )
 
 data class DownloadStageProgress(
-    val stageName: String, // "Metadata", "Client JAR", "Libraries", "Assets"
+    val stageName: String,
     val overallProgress: Float,
     val currentFileLabel: String,
     val completedCount: Int,

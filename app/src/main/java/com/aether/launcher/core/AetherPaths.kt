@@ -5,10 +5,11 @@ import java.io.File
 
 /**
  * Core directory architecture for Aether Launcher.
- * Keeps runtimes, game versions, libraries, assets, mods, and instances isolated and clean.
+ * Uses external app-specific storage (/Android/data/com.aether.launcher/files/aether_data)
+ * so existing Minecraft files (versions, libraries, assets) from other launchers can be copied directly via File Manager.
  */
 class AetherPaths(context: Context) {
-    val rootDir: File = File(context.filesDir, "aether_data")
+    val rootDir: File = File(context.getExternalFilesDir(null) ?: context.filesDir, "aether_data")
     val runtimesDir: File = File(rootDir, "runtimes")
     val minecraftDir: File = File(rootDir, "minecraft")
     val versionsDir: File = File(minecraftDir, "versions")
