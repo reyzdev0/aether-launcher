@@ -16,7 +16,20 @@ data class MinecraftVersion(
     val id: String,
     val type: String,
     val url: String,
-    val releaseTime: String
+    val releaseTime: String,
+    val loaderTag: String? = null
+)
+
+data class FabricLoaderVersion(
+    val version: String,
+    val stable: Boolean
+)
+
+data class ModItem(
+    val fileName: String,
+    val displayName: String,
+    val enabled: Boolean,
+    val sizeKb: Long
 )
 
 data class DownloadTaskItem(

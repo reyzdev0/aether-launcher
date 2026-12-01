@@ -1,8 +1,11 @@
 package com.aether.launcher.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -95,7 +98,21 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
                         viewModel.loadMojangVersions()
                     }
                 )
-                2 -> CompactModulesTab(elevatedColor = surfaceElevated, pathsSummary = viewModel.paths.rootDir.absolutePath)
+                2 -> CompactModsAndLoadersTab(
+                    state = state,
+                    elevatedColor = surfaceElevated,
+                    pathsSummary = viewModel.paths.rootDir.absolutePath,
+                    onSelectTargetMc = viewModel::setFabricTargetMcVersion,
+                    onSelectLoader = viewModel::selectFabricLoaderVersion,
+                    onInstallFabric = viewModel::installFabric,
+                    onImportMod = viewModel::importModFromUri,
+                    onToggleMod = viewModel::toggleModEnabled,
+                    onDeleteMod = viewModel::deleteMod,
+                    onRefreshMods = {
+                        viewModel.refreshModsList()
+                        viewModel.refreshInstalledVersions()
+                    }
+                )
                 3 -> CompactSettingsAndThemeTab(
                     state = state,
                     elevatedColor = surfaceElevated,
@@ -181,7 +198,7 @@ private fun CompactSidebar(
                 Spacer(Modifier.width(7.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text("AETHER", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, color = TextPrimary, letterSpacing = 0.8.sp)
-                    Text("$versionName • NEW", fontSize = 9.sp, color = primary, fontWeight = FontWeight.Bold)
+                    Text("$versionName • MODS", fontSize = 9.sp, color = primary, fontWeight = FontWeight.Bold)
                 }
                 Icon(Icons.Rounded.Campaign, contentDescription = "News", tint = primary, modifier = Modifier.size(14.dp))
             }
@@ -190,7 +207,7 @@ private fun CompactSidebar(
 
             CompactNavItem("Play", Icons.Rounded.PlayArrow, activeTab == 0) { onTabSelected(0) }
             CompactNavItem("Versions", Icons.Rounded.Layers, activeTab == 1) { onTabSelected(1) }
-            CompactNavItem("Mods & HUD", Icons.Rounded.Extension, activeTab == 2) { onTabSelected(2) }
+            CompactNavItem("Mods & Fabric", Icons.Rounded.Extension, activeTab == 2) { onTabSelected(2) }
             CompactNavItem("Settings", Icons.Rounded.Tune, activeTab == 3) { onTabSelected(3) }
         }
 
@@ -257,6 +274,7 @@ private fun CompactHomeTab(
     val secondary = MaterialTheme.colorScheme.secondary
     val isInstalled = state.installedVersionIds.contains(state.config.selectedVersion)
     val isPartial = state.partialVersionIds.contains(state.config.selectedVersion)
+    val activeModsCount = state.installedMods.count { it.enabled }
     val logListState = rememberLazyListState()
 
     LaunchedEffect(state.consoleLogs.size) {
@@ -266,7 +284,6 @@ private fun CompactHomeTab(
     }
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        // Slim Update Announcement Ticker Banner
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -292,7 +309,6 @@ private fun CompactHomeTab(
             Text("Changelog >", color = primary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
 
-        // Main Version & Engine Banner
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -310,19 +326,21 @@ private fun CompactHomeTab(
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        "MINECRAFT ${state.config.selectedVersion}",
+                        state.config.selectedVersion,
                         color = TextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.ExtraBold
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     when {
-                        isInstalled -> StatusPill("FULL VERIFIED", secondary)
-                        isPartial -> StatusPill("PARTIAL / VERIFY", Color(0xFF38BDF8))
+                        isInstalled -> StatusPill("READY", secondary)
+                        isPartial -> StatusPill("NEEDS BASE JAR", Color(0xFF38BDF8))
                         else -> StatusPill("NOT INSTALLED", Color(0xFFF59E0B))
                     }
                 }
                 Text(
-                    "${state.config.renderer.shortName} • ${state.config.javaRuntime.label} • ${state.config.ramAllocationMb}MB RAM",
+                    "${state.config.renderer.shortName} • ${state.config.javaRuntime.label} • ${state.config.ramAllocationMb}MB • $activeModsCount Mods",
                     color = TextSecondary,
                     fontSize = 11.sp
                 )
@@ -334,7 +352,6 @@ private fun CompactHomeTab(
             }
         }
 
-        // Console Log
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -348,8 +365,8 @@ private fun CompactHomeTab(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("SYSTEM & DOWNLOAD CONSOLE", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                Text("Auto-Save Active", color = secondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                Text("SYSTEM & MODLOADER CONSOLE", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text("inheritsFrom Ready", color = secondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
             }
             Spacer(Modifier.height(4.dp))
             LazyColumn(state = logListState, modifier = Modifier.fillMaxSize()) {
@@ -359,7 +376,7 @@ private fun CompactHomeTab(
                         color = when {
                             log.contains("[Error]") -> Color(0xFFF87171)
                             log.contains("[Done]") -> secondary
-                            log.contains("[Stage") || log.contains("[Bridge]") -> primary
+                            log.contains("[Fabric]") || log.contains("[Mods]") || log.contains("[Bridge]") -> primary
                             else -> Color(0xFFCBD5E1)
                         },
                         fontFamily = FontFamily.Monospace,
@@ -370,7 +387,6 @@ private fun CompactHomeTab(
             }
         }
 
-        // Bottom Action Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -428,7 +444,7 @@ private fun CompactHomeTab(
                     text = when {
                         state.isBusy -> "SYNCING..."
                         isInstalled -> "PLAY"
-                        isPartial -> "VERIFY / RESUME"
+                        isPartial -> "SYNC BASE"
                         else -> "INSTALL"
                     },
                     fontWeight = FontWeight.ExtraBold,
@@ -450,8 +466,11 @@ private fun CompactVersionsTab(
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
-    val filtered = remember(state.versions, state.showSnapshots) {
+    val vanillaFiltered = remember(state.versions, state.showSnapshots) {
         if (state.showSnapshots) state.versions else state.versions.filter { it.type == "release" }
+    }
+    val combinedList = remember(state.localModdedVersions, vanillaFiltered) {
+        state.localModdedVersions + vanillaFiltered
     }
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -460,7 +479,7 @@ private fun CompactVersionsTab(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Version Manager (Full Client + Libs + Assets)", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+            Text("Versions & Modded Profiles (Fabric / OptiFine / Vanilla)", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Snapshots", color = TextSecondary, fontSize = 11.sp)
                 Switch(
@@ -480,7 +499,7 @@ private fun CompactVersionsTab(
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                items(filtered) { version ->
+                items(combinedList) { version ->
                     val isSelected = version.id == state.config.selectedVersion
                     val isComplete = state.installedVersionIds.contains(version.id)
                     val isPartial = state.partialVersionIds.contains(version.id)
@@ -496,14 +515,29 @@ private fun CompactVersionsTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(version.id, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                version.id,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             StatusPill(
-                                text = version.type.uppercase(),
-                                color = if (version.type == "release") secondary else primary
+                                text = version.loaderTag ?: version.type.uppercase(),
+                                color = when {
+                                    version.loaderTag != null -> Color(0xFFA855F7)
+                                    version.type == "release" -> secondary
+                                    else -> primary
+                                }
                             )
                             if (isComplete) {
-                                StatusPill(text = "VERIFIED", color = secondary)
+                                StatusPill(text = "READY", color = secondary)
                             } else if (isPartial) {
                                 StatusPill(text = "PARTIAL", color = Color(0xFF38BDF8))
                             }
@@ -511,7 +545,7 @@ private fun CompactVersionsTab(
 
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(version.releaseTime, color = TextSecondary, fontSize = 10.sp)
-                            if (!isComplete) {
+                            if (!isComplete && version.type != "modded") {
                                 IconButton(
                                     onClick = {
                                         onSelectVersion(version.id)
@@ -532,9 +566,29 @@ private fun CompactVersionsTab(
 }
 
 @Composable
-private fun CompactModulesTab(elevatedColor: Color, pathsSummary: String) {
+private fun CompactModsAndLoadersTab(
+    state: LauncherUiState,
+    elevatedColor: Color,
+    pathsSummary: String,
+    onSelectTargetMc: (String) -> Unit,
+    onSelectLoader: (String) -> Unit,
+    onInstallFabric: () -> Unit,
+    onImportMod: (android.net.Uri) -> Unit,
+    onToggleMod: (ModItem) -> Unit,
+    onDeleteMod: (ModItem) -> Unit,
+    onRefreshMods: () -> Unit
+) {
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
+    val popularMcVersions = listOf("1.21.4", "1.21.1", "1.20.4", "1.20.1", "1.19.4", "1.18.2", "1.16.5")
+
+    val jarPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onImportMod(uri)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -542,25 +596,171 @@ private fun CompactModulesTab(elevatedColor: Color, pathsSummary: String) {
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("Foundation Modules & External Storage", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(elevatedColor)
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = primary, modifier = Modifier.size(16.dp))
+                    Text("Fabric Loader Auto-Installer", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+                StatusPill(text = "FABRIC META API", color = primary)
+            }
 
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ModuleMiniCard(
-                title = "Full Mojang Sync",
-                desc = "Parallel multi-threaded downloader + SHA-1 verifier untuk file hasil copy launcher lain.",
-                badge = "ACTIVE",
-                badgeColor = secondary,
-                elevatedColor = elevatedColor,
-                modifier = Modifier.weight(1f)
-            )
-            ModuleMiniCard(
-                title = "Virtual Touch HUD",
-                desc = "Layer overlay kontrol sentuh (WASD, Mouse, Hotbar) di atas LWJGL SurfaceView.",
-                badge = "NEXT STEP",
-                badgeColor = primary,
-                elevatedColor = elevatedColor,
-                modifier = Modifier.weight(1f)
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("MC:", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                popularMcVersions.forEach { mcVer ->
+                    val selected = state.fabricTargetMcVersion == mcVer
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (selected) primary.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.25f))
+                            .border(1.dp, if (selected) primary else Color.Transparent, RoundedCornerShape(6.dp))
+                            .clickable { onSelectTargetMc(mcVer) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(mcVer, color = if (selected) primary else TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (state.isLoadingFabric) {
+                    Text("Fetching Fabric loaders...", color = TextSecondary, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        state.fabricLoaders.take(6).forEach { loader ->
+                            val selected = state.selectedFabricLoader == loader.version
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (selected) secondary.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.25f))
+                                    .border(1.dp, if (selected) secondary else Color.Transparent, RoundedCornerShape(6.dp))
+                                    .clickable { onSelectLoader(loader.version) }
+                                    .padding(horizontal = 7.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    loader.version,
+                                    color = if (selected) secondary else TextSecondary,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = onInstallFabric,
+                    enabled = !state.isBusy && state.selectedFabricLoader.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = Color.Black),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    modifier = Modifier.height(30.dp)
+                ) {
+                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Install Fabric", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(elevatedColor)
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Mods Folder (${state.installedMods.size} files)", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SmallActionChip(
+                        text = "+ Import .jar",
+                        icon = Icons.Rounded.UploadFile,
+                        onClick = { jarPickerLauncher.launch(arrayOf("application/java-archive", "application/octet-stream", "*/*")) }
+                    )
+                    IconButton(onClick = onRefreshMods, modifier = Modifier.size(24.dp)) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh Mods", tint = primary, modifier = Modifier.size(15.dp))
+                    }
+                }
+            }
+
+            if (state.installedMods.isEmpty()) {
+                Text(
+                    "Belum ada mod di /minecraft/mods/. Klik '+ Import .jar' untuk memasukkan Fabric API, Sodium, Iris, OptiFabric, dll.",
+                    color = TextSecondary,
+                    fontSize = 10.sp
+                )
+            } else {
+                state.installedMods.forEach { mod ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(Color.Black.copy(alpha = 0.25f))
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                mod.displayName,
+                                color = if (mod.enabled) TextPrimary else TextSecondary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "${mod.sizeKb} KB • ${if (mod.enabled) "ENABLED" else "DISABLED"}",
+                                color = if (mod.enabled) secondary else Color(0xFFF59E0B),
+                                fontSize = 9.sp
+                            )
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Switch(
+                                checked = mod.enabled,
+                                onCheckedChange = { onToggleMod(mod) },
+                                modifier = Modifier.height(22.dp)
+                            )
+                            IconButton(onClick = { onDeleteMod(mod) }, modifier = Modifier.size(24.dp)) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = Color(0xFFF87171), modifier = Modifier.size(15.dp))
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         Column(
@@ -571,34 +771,10 @@ private fun CompactModulesTab(elevatedColor: Color, pathsSummary: String) {
                 .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text("EXTERNAL STORAGE PATH (COPY VIA ZARCHIVER)", color = primary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            Text(pathsSummary, color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-            Text("• /minecraft/versions    -> Paste folder versi (misal 1.20.4) ke sini", color = TextSecondary, fontSize = 10.sp)
-            Text("• /minecraft/libraries   -> Paste folder libraries dari launcher lain", color = TextSecondary, fontSize = 10.sp)
-            Text("• /minecraft/assets      -> Paste folder assets (indexes & objects)", color = TextSecondary, fontSize = 10.sp)
+            Text("OPTIFINE / FORGE / NEOFORGE GUIDE", color = primary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text("• OptiFine (Fabric): Import OptiFine_HD_U.jar + OptiFabric.jar lewat tombol '+ Import .jar' di atas.", color = TextSecondary, fontSize = 10.sp)
+            Text("• OptiFine / Forge Profile: Copy folder profil (misal 1.20.4-OptiFine_HD_U_I7) ke $pathsSummary/minecraft/versions/ lalu pilih di tab Versions.", color = TextSecondary, fontSize = 10.sp)
         }
-    }
-}
-
-@Composable
-private fun ModuleMiniCard(
-    title: String,
-    desc: String,
-    badge: String,
-    badgeColor: Color,
-    elevatedColor: Color,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(elevatedColor)
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        StatusPill(text = badge, color = badgeColor)
-        Text(title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        Text(desc, color = TextSecondary, fontSize = 11.sp, lineHeight = 14.sp)
     }
 }
 

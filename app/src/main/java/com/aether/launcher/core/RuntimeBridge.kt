@@ -6,8 +6,8 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * Native execution contract for JRE ARM64 + LWJGL3 + Graphics Renderer (LTW, GL4ES, Zink, ANGLE).
- * Automatically builds the full classpath from downloaded libraries + client.jar.
+ * Native execution contract for JRE ARM64 + LWJGL3 + Graphics Renderer.
+ * Supports full inheritsFrom resolution for Fabric, OptiFine, Forge, and NeoForge profiles.
  */
 object RuntimeBridge {
 
@@ -16,6 +16,8 @@ object RuntimeBridge {
         val jvmCommand: List<String>,
         val libraryCount: Int,
         val assetIndexId: String,
+        val mainClass: String,
+        val effectiveJarVersion: String,
         val isRuntimeReady: Boolean,
         val missingHint: String?
     )
@@ -27,41 +29,42 @@ object RuntimeBridge {
     ): EnvironmentSpec {
         val runtimeFolder = File(paths.runtimesDir, config.javaRuntime.folderName)
         val libJli = File(runtimeFolder, "lib/jli/libjli.so")
-        val clientJar = paths.getVersionJarFile(config.selectedVersion)
-        val versionJsonFile = paths.getVersionJsonFile(config.selectedVersion)
+        val selectedJsonFile = paths.getVersionJsonFile(config.selectedVersion)
 
-        val classpathEntries = mutableListOf<String>()
+        val classpathSet = linkedSetOf<String>()
         var assetIndexId = "legacy"
         var mainClass = "net.minecraft.client.main.Main"
+        var effectiveJarVersion = config.selectedVersion
 
-        if (versionJsonFile.exists()) {
+        if (selectedJsonFile.exists()) {
             try {
-                val root = JSONObject(versionJsonFile.readText())
-                mainClass = root.optString("mainClass", mainClass)
-                assetIndexId = root.optJSONObject("assetIndex")?.optString("id", "legacy") ?: "legacy"
+                val childRoot = JSONObject(selectedJsonFile.readText())
+                val parentId = childRoot.optString("inheritsFrom", "").ifBlank { null }
 
-                val libs = root.optJSONArray("libraries")
-                if (libs != null) {
-                    for (i in 0 until libs.length()) {
-                        val libObj = libs.getJSONObject(i)
-                        if (!isRuleAllowed(libObj)) continue
-                        val artifact = libObj.optJSONObject("downloads")?.optJSONObject("artifact") ?: continue
-                        val relPath = artifact.optString("path", "")
-                        if (relPath.isNotEmpty()) {
-                            val libFile = File(paths.librariesDir, relPath)
-                            if (libFile.exists()) {
-                                classpathEntries.add(libFile.absolutePath)
-                            }
-                        }
+                if (parentId != null) {
+                    effectiveJarVersion = parentId
+                    val parentJsonFile = paths.getVersionJsonFile(parentId)
+                    if (parentJsonFile.exists()) {
+                        val parentRoot = JSONObject(parentJsonFile.readText())
+                        mainClass = parentRoot.optString("mainClass", mainClass)
+                        assetIndexId = parentRoot.optJSONObject("assetIndex")?.optString("id", "legacy") ?: "legacy"
+                        collectLibrariesFromJson(parentRoot, paths, classpathSet)
                     }
                 }
+
+                mainClass = childRoot.optString("mainClass", mainClass)
+                childRoot.optJSONObject("assetIndex")?.optString("id")?.takeIf { it.isNotBlank() }?.let {
+                    assetIndexId = it
+                }
+                collectLibrariesFromJson(childRoot, paths, classpathSet)
             } catch (_: Exception) {
             }
         }
 
-        val libCount = classpathEntries.size
-        classpathEntries.add(clientJar.absolutePath)
-        val fullClasspath = classpathEntries.joinToString(":")
+        val clientJar = paths.getVersionJarFile(effectiveJarVersion)
+        val libCount = classpathSet.size
+        classpathSet.add(clientJar.absolutePath)
+        val fullClasspath = classpathSet.joinToString(":")
 
         val env = mutableMapOf(
             "HOME" to paths.rootDir.absolutePath,
@@ -112,8 +115,8 @@ object RuntimeBridge {
 
         val ready = libJli.exists() && clientJar.exists()
         val hint = when {
-            !clientJar.exists() -> "Client JAR (${config.selectedVersion}.jar) belum terunduh."
-            !libJli.exists() -> "Game files siap ($libCount libs + assets)! Menunggu Native JRE ARM64 di ${runtimeFolder.name}."
+            !clientJar.exists() -> "Base JAR ($effectiveJarVersion.jar) belum terunduh. Instal versi vanilla $effectiveJarVersion dulu."
+            !libJli.exists() -> "Modded/Game files siap ($libCount libs, Main: ${mainClass.substringAfterLast('.')})! Menunggu Native JRE ARM64 di ${runtimeFolder.name}."
             else -> null
         }
 
@@ -122,9 +125,48 @@ object RuntimeBridge {
             jvmCommand = jvmArgsList,
             libraryCount = libCount,
             assetIndexId = assetIndexId,
+            mainClass = mainClass,
+            effectiveJarVersion = effectiveJarVersion,
             isRuntimeReady = ready,
             missingHint = hint
         )
+    }
+
+    private fun collectLibrariesFromJson(
+        root: JSONObject,
+        paths: AetherPaths,
+        classpathSet: MutableSet<String>
+    ) {
+        val libs = root.optJSONArray("libraries") ?: return
+        for (i in 0 until libs.length()) {
+            val libObj = libs.getJSONObject(i)
+            if (!isRuleAllowed(libObj)) continue
+
+            val artifact = libObj.optJSONObject("downloads")?.optJSONObject("artifact")
+            val relPath = if (artifact != null) {
+                artifact.optString("path", "")
+            } else {
+                val mavenName = libObj.optString("name", "")
+                if (mavenName.contains(":")) mavenCoordToPath(mavenName) else ""
+            }
+
+            if (relPath.isNotEmpty()) {
+                val libFile = File(paths.librariesDir, relPath)
+                if (libFile.exists()) {
+                    classpathSet.add(libFile.absolutePath)
+                }
+            }
+        }
+    }
+
+    fun mavenCoordToPath(coord: String): String {
+        val parts = coord.split(":")
+        if (parts.size < 3) return ""
+        val groupPath = parts[0].replace('.', '/')
+        val artifactId = parts[1]
+        val version = parts[2]
+        val classifier = if (parts.size >= 4) "-${parts[3]}" else ""
+        return "$groupPath/$artifactId/$version/$artifactId-$version$classifier.jar"
     }
 
     fun isRuleAllowed(libObj: JSONObject): Boolean {

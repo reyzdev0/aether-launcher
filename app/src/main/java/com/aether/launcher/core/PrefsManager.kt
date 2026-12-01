@@ -5,9 +5,6 @@ import com.aether.launcher.model.*
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Persistent storage manager for Aether Launcher settings, theme, accounts, and update announcements.
- */
 class PrefsManager(context: Context) {
     private val prefs = context.getSharedPreferences("aether_launcher_prefs", Context.MODE_PRIVATE)
 

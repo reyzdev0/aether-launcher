@@ -1,6 +1,8 @@
 package com.aether.launcher.viewmodel
 
 import android.app.Application
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aether.launcher.core.AetherPaths
@@ -15,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 
 data class LauncherUiState(
     val activeTab: Int = 0,
@@ -26,6 +29,7 @@ data class LauncherUiState(
         PlayerProfile("Steve_MC", AccountType.MICROSOFT)
     ),
     val versions: List<MinecraftVersion> = emptyList(),
+    val localModdedVersions: List<MinecraftVersion> = emptyList(),
     val installedVersionIds: Set<String> = emptySet(),
     val partialVersionIds: Set<String> = emptySet(),
     val isLoadingVersions: Boolean = false,
@@ -36,15 +40,20 @@ data class LauncherUiState(
     val progress: Float = 0f,
     val statusText: String = "Idle • Ready",
     val consoleLogs: List<String> = emptyList(),
+    val fabricTargetMcVersion: String = "1.21.4",
+    val fabricLoaders: List<FabricLoaderVersion> = emptyList(),
+    val selectedFabricLoader: String = "",
+    val isLoadingFabric: Boolean = false,
+    val installedMods: List<ModItem> = emptyList(),
     val announcement: UpdateAnnouncement = UpdateAnnouncement(
-        versionCode = 6,
-        versionName = "v0.3.3",
-        title = "Persistent Settings & What's New",
+        versionCode = 7,
+        versionName = "v0.3.4",
+        title = "Fabric Installer, OptiFine & Mod Manager",
         date = "Dec 2026",
         highlights = listOf(
-            "Tema launcher, card opacity, renderer (LTW/Zink/GL4ES), RAM, dan akun kini tersimpan permanen saat relog.",
-            "Popup & banner pengumuman update otomatis muncul setiap versi baru terinstal.",
-            "Mendukung direct update APK tanpa uninstall (aether-signing.jks)."
+            "1-Klik Fabric Loader Installer langsung dari Fabric Meta API di tab Mods & Fabric.",
+            "Dukungan penuh profil modded (Fabric, OptiFine, Forge, NeoForge) melalui resolver JSON inheritsFrom.",
+            "Mod Manager (/minecraft/mods/): Import file .jar dari HP, aktif/nonaktifkan mod, dan hapus mod."
         )
     ),
     val showUpdateDialog: Boolean = false
@@ -77,12 +86,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
         val created = paths.ensureStructure()
         appendLog("[Core] Loaded saved theme (${saved.themePreset.title}) & config (${saved.config.renderer.shortName}).")
-        appendLog("[Core] Storage path: ${paths.rootDir.absolutePath}")
         if (created.isNotEmpty()) {
             appendLog("[Core] Initialized folders: ${created.joinToString()}")
         }
         refreshInstalledVersions()
+        refreshModsList()
         loadMojangVersions()
+        loadFabricLoadersFor(_uiState.value.fabricTargetMcVersion)
     }
 
     fun dismissUpdateDialog() {
@@ -96,6 +106,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun selectTab(index: Int) {
+        if (index == 2) refreshModsList()
+        if (index == 1) refreshInstalledVersions()
         _uiState.update { it.copy(activeTab = index) }
     }
 
@@ -176,21 +188,220 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         appendLog("[Auth] Switched & saved active profile: ${profile.username}")
     }
 
+    fun setFabricTargetMcVersion(mcVersion: String) {
+        _uiState.update { it.copy(fabricTargetMcVersion = mcVersion) }
+        loadFabricLoadersFor(mcVersion)
+    }
+
+    fun selectFabricLoaderVersion(loaderVersion: String) {
+        _uiState.update { it.copy(selectedFabricLoader = loaderVersion) }
+    }
+
+    fun loadFabricLoadersFor(mcVersion: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingFabric = true) }
+            repository.fetchFabricLoaders(mcVersion).fold(
+                onSuccess = { loaders ->
+                    val defaultLoader = loaders.firstOrNull { it.stable }?.version ?: loaders.firstOrNull()?.version ?: ""
+                    _uiState.update {
+                        it.copy(
+                            fabricLoaders = loaders,
+                            selectedFabricLoader = defaultLoader,
+                            isLoadingFabric = false
+                        )
+                    }
+                },
+                onFailure = {
+                    _uiState.update {
+                        it.copy(
+                            fabricLoaders = listOf(FabricLoaderVersion("0.16.9", true)),
+                            selectedFabricLoader = "0.16.9",
+                            isLoadingFabric = false
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun installFabric() {
+        if (_uiState.value.isBusy) return
+        val mcVer = _uiState.value.fabricTargetMcVersion.trim()
+        val loaderVer = _uiState.value.selectedFabricLoader.trim()
+        if (mcVer.isEmpty() || loaderVer.isEmpty()) return
+
+        activeJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    progress = 0.05f,
+                    activeTab = 0,
+                    statusText = "Installing Fabric $loaderVer for MC $mcVer..."
+                )
+            }
+
+            val res = repository.installFabricProfile(
+                mcVersion = mcVer,
+                loaderVersion = loaderVer,
+                paths = paths,
+                onLog = { msg -> appendLog(msg) },
+                onProgress = { stage ->
+                    _uiState.update {
+                        it.copy(
+                            downloadStage = stage,
+                            progress = stage.overallProgress,
+                            statusText = "[${stage.stageName}] ${stage.currentFileLabel}"
+                        )
+                    }
+                }
+            )
+
+            res.fold(
+                onSuccess = { profileId ->
+                    refreshInstalledVersions()
+                    val newConfig = _uiState.value.config.copy(selectedVersion = profileId)
+                    prefsManager.saveConfig(newConfig)
+                    _uiState.update {
+                        it.copy(
+                            config = newConfig,
+                            isBusy = false,
+                            downloadStage = null,
+                            progress = 0f,
+                            statusText = "Fabric profile $profileId ready!"
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    appendLog("[Error] Fabric install failed: ${err.message}")
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            downloadStage = null,
+                            progress = 0f,
+                            statusText = "Fabric install failed: ${err.message}"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun refreshModsList() {
+        val modFiles = paths.modsDir.listFiles()
+            ?.filter { it.isFile && (it.name.endsWith(".jar", true) || it.name.endsWith(".jar.disabled", true)) }
+            ?.sortedBy { it.name.lowercase() }
+            ?: emptyList()
+
+        val items = modFiles.map { file ->
+            val isEnabled = file.name.endsWith(".jar", ignoreCase = true)
+            val cleanName = file.name
+                .removeSuffix(".disabled")
+                .removeSuffix(".DISABLED")
+                .removeSuffix(".jar")
+                .removeSuffix(".JAR")
+            ModItem(
+                fileName = file.name,
+                displayName = cleanName,
+                enabled = isEnabled,
+                sizeKb = maxOf(1L, file.length() / 1024L)
+            )
+        }
+        _uiState.update { it.copy(installedMods = items) }
+    }
+
+    fun importModFromUri(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val contentResolver = getApplication<Application>().contentResolver
+                var fileName = "imported_mod_${System.currentTimeMillis()}.jar"
+                contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                    val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIndex >= 0 && cursor.moveToFirst()) {
+                        fileName = cursor.getString(nameIndex) ?: fileName
+                    }
+                }
+                if (!fileName.endsWith(".jar", ignoreCase = true)) {
+                    fileName = "$fileName.jar"
+                }
+
+                val destFile = File(paths.modsDir, fileName)
+                contentResolver.openInputStream(uri)?.use { input ->
+                    destFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                refreshModsList()
+                appendLog("[Mods] Imported $fileName into /minecraft/mods/")
+            } catch (e: Exception) {
+                appendLog("[Error] Failed to import mod: ${e.message}")
+            }
+        }
+    }
+
+    fun toggleModEnabled(mod: ModItem) {
+        val currentFile = File(paths.modsDir, mod.fileName)
+        if (!currentFile.exists()) return
+        val newName = if (mod.enabled) {
+            "${mod.fileName}.disabled"
+        } else {
+            mod.fileName.removeSuffix(".disabled").removeSuffix(".DISABLED")
+        }
+        val targetFile = File(paths.modsDir, newName)
+        if (currentFile.renameTo(targetFile)) {
+            refreshModsList()
+            appendLog("[Mods] ${if (mod.enabled) "Disabled" else "Enabled"} ${mod.displayName}")
+        }
+    }
+
+    fun deleteMod(mod: ModItem) {
+        val target = File(paths.modsDir, mod.fileName)
+        if (target.exists() && target.delete()) {
+            refreshModsList()
+            appendLog("[Mods] Deleted ${mod.fileName}")
+        }
+    }
+
     fun refreshInstalledVersions() {
         val dirs = paths.versionsDir.listFiles()?.filter { it.isDirectory } ?: emptyList()
         val completeSet = mutableSetOf<String>()
         val partialSet = mutableSetOf<String>()
+        val moddedList = mutableListOf<MinecraftVersion>()
 
         dirs.forEach { dir ->
             val id = dir.name
+            val parentId = paths.getParentVersionId(id)
+            if (parentId != null) {
+                val tag = when {
+                    id.contains("fabric", true) -> "FABRIC"
+                    id.contains("optifine", true) -> "OPTIFINE"
+                    id.contains("neoforge", true) -> "NEOFORGE"
+                    id.contains("forge", true) -> "FORGE"
+                    else -> "MODDED"
+                }
+                moddedList.add(
+                    MinecraftVersion(
+                        id = id,
+                        type = "modded",
+                        url = "",
+                        releaseTime = "Base: $parentId",
+                        loaderTag = tag
+                    )
+                )
+            }
+
             if (paths.isVersionFullyInstalled(id)) {
                 completeSet.add(id)
             } else if (paths.getVersionJarFile(id).exists() || paths.getVersionJsonFile(id).exists()) {
                 partialSet.add(id)
             }
         }
+
         _uiState.update {
-            it.copy(installedVersionIds = completeSet, partialVersionIds = partialSet)
+            it.copy(
+                installedVersionIds = completeSet,
+                partialVersionIds = partialSet,
+                localModdedVersions = moddedList.sortedBy { m -> m.id }
+            )
         }
     }
 
@@ -216,7 +427,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val isComplete = _uiState.value.installedVersionIds.contains(selectedId)
 
         if (!isComplete) {
-            downloadFullVersion(selectedId)
+            val parentId = paths.getParentVersionId(selectedId)
+            if (parentId != null) {
+                appendLog("[Modded] Profile $selectedId requires base MC $parentId. Downloading $parentId...")
+                downloadFullVersion(parentId)
+            } else {
+                downloadFullVersion(selectedId)
+            }
         } else {
             executeLaunchSequence()
         }
@@ -305,14 +522,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val profile = _uiState.value.currentProfile
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, progress = 0.25f, statusText = "Building classpath & runtime spec...") }
+            _uiState.update { it.copy(isBusy = true, progress = 0.25f, statusText = "Resolving classpath & modloader...") }
             val spec = RuntimeBridge.buildEnvironment(paths, cfg, profile)
+            val activeModsCount = _uiState.value.installedMods.count { it.enabled }
 
             appendLog("=== LAUNCH SPEC: MINECRAFT ${cfg.selectedVersion} ===")
-            appendLog("[Classpath] ${spec.libraryCount} libraries + ${cfg.selectedVersion}.jar | AssetIndex: ${spec.assetIndexId}")
+            appendLog("[MainClass] ${spec.mainClass}")
+            appendLog("[Classpath] ${spec.libraryCount} libraries + ${spec.effectiveJarVersion}.jar | Active Mods: $activeModsCount")
             appendLog("[Env] AETHER_RENDERER=${spec.envVars["AETHER_RENDERER"]} (${cfg.renderer.soName})")
-            appendLog("[Env] JAVA_HOME=${spec.envVars["JAVA_HOME"]}")
-            delay(500)
+            delay(450)
 
             _uiState.update { it.copy(progress = 0.85f, statusText = "Checking native JRE ARM64...") }
             if (!spec.isRuntimeReady) {
@@ -326,7 +544,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 }
             } else {
                 appendLog("[Bridge] All binaries verified! Ready for SurfaceView JNI boot.")
-                delay(600)
+                delay(500)
                 _uiState.update { it.copy(isBusy = false, progress = 0f, statusText = "Ready") }
             }
         }

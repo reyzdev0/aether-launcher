@@ -1,12 +1,12 @@
 package com.aether.launcher.core
 
 import android.content.Context
+import org.json.JSONObject
 import java.io.File
 
 /**
  * Core directory architecture for Aether Launcher.
- * Uses external app-specific storage (/Android/data/com.aether.launcher/files/aether_data)
- * so existing Minecraft files (versions, libraries, assets) from other launchers can be copied directly via File Manager.
+ * Supports both vanilla versions and modded profiles (Fabric, OptiFine, Forge, NeoForge) via inheritsFrom.
  */
 class AetherPaths(context: Context) {
     val rootDir: File = File(context.getExternalFilesDir(null) ?: context.filesDir, "aether_data")
@@ -48,9 +48,34 @@ class AetherPaths(context: Context) {
         return File(subDir, hash)
     }
 
+    /**
+     * Resolves parent version ID if the profile JSON declares "inheritsFrom" (e.g., Fabric, OptiFine, Forge).
+     */
+    fun getParentVersionId(versionId: String): String? {
+        val jsonFile = getVersionJsonFile(versionId)
+        if (!jsonFile.exists()) return null
+        return try {
+            val json = JSONObject(jsonFile.readText())
+            val parent = json.optString("inheritsFrom", "")
+            parent.ifBlank { null }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Checks if a version (either vanilla or modded profile with inheritsFrom) is ready to launch.
+     */
     fun isVersionFullyInstalled(versionId: String): Boolean {
-        return getVersionJarFile(versionId).exists() &&
-            getVersionJsonFile(versionId).exists() &&
-            getVersionCompleteMarker(versionId).exists()
+        val jsonFile = getVersionJsonFile(versionId)
+        if (!jsonFile.exists()) return false
+
+        val parentId = getParentVersionId(versionId)
+        return if (parentId != null) {
+            val parentReady = getVersionJarFile(parentId).exists() && getVersionJsonFile(parentId).exists()
+            parentReady && (getVersionCompleteMarker(versionId).exists() || jsonFile.length() > 100L)
+        } else {
+            getVersionJarFile(versionId).exists() && getVersionCompleteMarker(versionId).exists()
+        }
     }
 }

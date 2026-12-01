@@ -4,10 +4,12 @@ import com.aether.launcher.core.AetherPaths
 import com.aether.launcher.core.RuntimeBridge
 import com.aether.launcher.model.DownloadStageProgress
 import com.aether.launcher.model.DownloadTaskItem
+import com.aether.launcher.model.FabricLoaderVersion
 import com.aether.launcher.model.MinecraftVersion
 import kotlinx.coroutines.*
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
@@ -48,6 +50,98 @@ class MojangRepository {
                 }
                 Result.success(list)
             }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchFabricLoaders(mcVersion: String): Result<List<FabricLoaderVersion>> = withContext(Dispatchers.IO) {
+        try {
+            val url = "https://meta.fabricmc.net/v2/versions/loader/$mcVersion"
+            val body = fetchString(url)
+            val arr = JSONArray(body)
+            val list = mutableListOf<FabricLoaderVersion>()
+            for (i in 0 until minOf(arr.length(), 25)) {
+                val loaderObj = arr.getJSONObject(i).getJSONObject("loader")
+                list.add(
+                    FabricLoaderVersion(
+                        version = loaderObj.getString("version"),
+                        stable = loaderObj.optBoolean("stable", true)
+                    )
+                )
+            }
+            Result.success(list)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun installFabricProfile(
+        mcVersion: String,
+        loaderVersion: String,
+        paths: AetherPaths,
+        onLog: (String) -> Unit,
+        onProgress: (DownloadStageProgress) -> Unit
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val totalBytes = AtomicLong(0L)
+            val profileUrl = "https://meta.fabricmc.net/v2/versions/loader/$mcVersion/$loaderVersion/profile/json"
+            onLog("[Fabric] Fetching profile JSON for MC $mcVersion + Loader $loaderVersion...")
+            onProgress(DownloadStageProgress("Fabric Profile", 0.1f, "profile.json", 0, 1, 0L))
+
+            val profileBody = fetchString(profileUrl)
+            val profileJson = JSONObject(profileBody)
+            val profileId = profileJson.optString("id", "fabric-loader-$loaderVersion-$mcVersion")
+
+            val jsonFile = paths.getVersionJsonFile(profileId)
+            jsonFile.writeText(profileBody)
+            onLog("[Fabric] Saved profile JSON: $profileId.json")
+
+            val libTasks = mutableListOf<DownloadTaskItem>()
+            val libsArray = profileJson.optJSONArray("libraries")
+            if (libsArray != null) {
+                for (i in 0 until libsArray.length()) {
+                    val libObj = libsArray.getJSONObject(i)
+                    val coord = libObj.optString("name", "")
+                    val baseUrl = libObj.optString("url", "https://maven.fabricmc.net/")
+                    if (coord.isBlank()) continue
+
+                    val relPath = RuntimeBridge.mavenCoordToPath(coord)
+                    if (relPath.isBlank()) continue
+
+                    val normalizedBase = if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"
+                    val fullUrl = "$normalizedBase$relPath"
+                    val destFile = File(paths.librariesDir, relPath)
+
+                    libTasks.add(
+                        DownloadTaskItem(
+                            url = fullUrl,
+                            destinationPath = destFile.absolutePath,
+                            sha1 = "",
+                            size = 0L,
+                            label = destFile.name
+                        )
+                    )
+                }
+            }
+
+            onLog("[Fabric] Downloading ${libTasks.size} Fabric & ASM libraries...")
+            downloadBatchParallel(
+                tasks = libTasks,
+                concurrency = 4,
+                stageName = "Fabric Libs",
+                progressStart = 0.2f,
+                progressEnd = 0.98f,
+                bytesCounter = totalBytes,
+                onProgress = onProgress
+            )
+
+            paths.getVersionCompleteMarker(profileId).writeText("fabric_loader=$loaderVersion
+mc=$mcVersion
+")
+            onProgress(DownloadStageProgress("Fabric Ready", 1.0f, profileId, libTasks.size, libTasks.size, totalBytes.get()))
+            onLog("[Done] Fabric profile '$profileId' installed! Make sure base MC $mcVersion is also installed.")
+            Result.success(profileId)
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -216,7 +310,7 @@ class MojangRepository {
                     val task = tasks[i]
                     downloadSingleFileWithRetry(task, bytesCounter)
                     val done = completed.incrementAndGet()
-                    if (done % 5 == 0 || done == total) {
+                    if (done % 4 == 0 || done == total) {
                         val ratio = done.toFloat() / total.toFloat()
                         val overall = progressStart + (progressEnd - progressStart) * ratio
                         onProgress(
