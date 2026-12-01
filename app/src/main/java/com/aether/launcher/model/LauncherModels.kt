@@ -77,11 +77,12 @@ enum class RendererBackend(
 
 enum class JavaRuntimeOption(
     val label: String,
-    val folderName: String
+    val folderName: String,
+    val description: String
 ) {
-    JRE_21("JRE 21", "jre21-arm64"),
-    JRE_17("JRE 17", "jre17-arm64"),
-    JRE_8("JRE 8", "jre8-arm64")
+    JRE_21("JRE 21", "jre21-arm64", "MC 1.20.5 - 1.21.10+"),
+    JRE_17("JRE 17", "jre17-arm64", "MC 1.18 - 1.20.4"),
+    JRE_8("JRE 8", "jre8-arm64", "MC 1.7.10 - 1.16.5")
 }
 
 enum class LauncherThemePreset(

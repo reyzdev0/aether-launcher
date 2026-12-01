@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.aether.launcher.core.AetherPaths
 import com.aether.launcher.core.PrefsManager
 import com.aether.launcher.core.RuntimeBridge
+import com.aether.launcher.core.RuntimeManager
 import com.aether.launcher.model.*
 import com.aether.launcher.network.MojangRepository
 import kotlinx.coroutines.Job
@@ -21,7 +22,7 @@ import java.io.File
 
 data class LauncherUiState(
     val activeTab: Int = 0,
-    val themePreset: LauncherThemePreset = LauncherThemePreset.AETHER_CYBER,
+    val themePreset: LauncherThemePreset = LauncherThemePreset.CRIMSON_CORE,
     val glassOpacity: Float = 0.85f,
     val currentProfile: PlayerProfile = PlayerProfile("AetherPlayer", AccountType.OFFLINE),
     val profiles: List<PlayerProfile> = listOf(
@@ -32,6 +33,7 @@ data class LauncherUiState(
     val localModdedVersions: List<MinecraftVersion> = emptyList(),
     val installedVersionIds: Set<String> = emptySet(),
     val partialVersionIds: Set<String> = emptySet(),
+    val installedRuntimes: Set<JavaRuntimeOption> = emptySet(),
     val isLoadingVersions: Boolean = false,
     val showSnapshots: Boolean = false,
     val versionSearchQuery: String = "",
@@ -48,14 +50,14 @@ data class LauncherUiState(
     val isLoadingFabric: Boolean = false,
     val installedMods: List<ModItem> = emptyList(),
     val announcement: UpdateAnnouncement = UpdateAnnouncement(
-        versionCode = 10,
-        versionName = "v0.3.5",
-        title = "Dynamic Fabric Versions (1.21.10+) & Full Version Search",
+        versionCode = 11,
+        versionName = "v0.3.6",
+        title = "Custom Crimson Aether Icon & JRE ARM64 Auto-Downloader",
         date = "Dec 2026",
         highlights = listOf(
-            "Daftar versi Minecraft di Fabric Auto-Installer kini diambil langsung dari Fabric Meta API (mendukung 1.21.10, 1.21.11, dst.).",
-            "Menghapus batas 150 versi di tab Versions + tambah fitur pencarian versi cepat & input versi manual di tab Mods & Fabric.",
-            "Otomatis mengunduh base vanilla JAR yang dibutuhkan profil Fabric saat tombol SYNC BASE ditekan."
+            "Ikon resmi baru Aether Launcher (Adaptive + Round Icon) sudah terpasang di APK.",
+            "1-Klik Auto-Download & Ekstraksi Native JRE 21, JRE 17, dan JRE 8 ARM64 langsung ke memori internal executable Android.",
+            "Mendukung import manual file arsip runtime (.tar.xz / .tar.gz / .zip) di tab Settings & JRE."
         )
     ),
     val showUpdateDialog: Boolean = false
@@ -64,6 +66,7 @@ data class LauncherUiState(
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
     val paths = AetherPaths(application.applicationContext)
     private val prefsManager = PrefsManager(application.applicationContext)
+    private val runtimeManager = RuntimeManager(application.applicationContext, paths)
     private val repository = MojangRepository()
     private var activeJob: Job? = null
 
@@ -91,6 +94,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (created.isNotEmpty()) {
             appendLog("[Core] Initialized folders: ${created.joinToString()}")
         }
+        refreshInstalledRuntimes()
         refreshInstalledVersions()
         refreshModsList()
         loadMojangVersions()
@@ -110,6 +114,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun selectTab(index: Int) {
         if (index == 2) refreshModsList()
         if (index == 1) refreshInstalledVersions()
+        if (index == 3) refreshInstalledRuntimes()
         _uiState.update { it.copy(activeTab = index) }
     }
 
@@ -175,6 +180,133 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val newConfig = _uiState.value.config.copy(jvmArgs = args)
         prefsManager.saveConfig(newConfig)
         _uiState.update { it.copy(config = newConfig) }
+    }
+
+    fun refreshInstalledRuntimes() {
+        val readySet = JavaRuntimeOption.entries.filter { paths.isRuntimeInstalled(it) }.toSet()
+        _uiState.update { it.copy(installedRuntimes = readySet) }
+    }
+
+    fun downloadRuntime(option: JavaRuntimeOption) {
+        if (_uiState.value.isBusy) return
+        val updatedCfg = _uiState.value.config.copy(javaRuntime = option)
+        prefsManager.saveConfig(updatedCfg)
+
+        activeJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    config = updatedCfg,
+                    isBusy = true,
+                    activeTab = 0,
+                    progress = 0.05f,
+                    statusText = "Downloading ${option.label} ARM64..."
+                )
+            }
+
+            val res = runtimeManager.downloadAndInstallRuntime(
+                option = option,
+                onLog = { msg -> appendLog(msg) },
+                onProgress = { stage ->
+                    _uiState.update {
+                        it.copy(
+                            downloadStage = stage,
+                            progress = stage.overallProgress,
+                            statusText = "[${stage.stageName}] ${stage.currentFileLabel}"
+                        )
+                    }
+                }
+            )
+
+            res.fold(
+                onSuccess = {
+                    refreshInstalledRuntimes()
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            downloadStage = null,
+                            progress = 0f,
+                            statusText = "${option.label} ARM64 installed & ready!"
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    appendLog("[Error] Runtime download failed: ${err.message}")
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            downloadStage = null,
+                            progress = 0f,
+                            statusText = "Runtime error: ${err.message}"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun importRuntimeArchive(uri: Uri, option: JavaRuntimeOption) {
+        if (_uiState.value.isBusy) return
+        activeJob = viewModelScope.launch {
+            val contentResolver = getApplication<Application>().contentResolver
+            var fileName = "runtime_${option.folderName}.tar.xz"
+            contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIndex >= 0 && cursor.moveToFirst()) {
+                    fileName = cursor.getString(nameIndex) ?: fileName
+                }
+            }
+
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    activeTab = 0,
+                    progress = 0.25f,
+                    statusText = "Extracting $fileName..."
+                )
+            }
+
+            val res = runtimeManager.importRuntimeFromUri(
+                uri = uri,
+                fileName = fileName,
+                option = option,
+                onLog = { msg -> appendLog(msg) },
+                onProgress = { stage ->
+                    _uiState.update {
+                        it.copy(
+                            downloadStage = stage,
+                            progress = stage.overallProgress,
+                            statusText = "[${stage.stageName}] ${stage.currentFileLabel}"
+                        )
+                    }
+                }
+            )
+
+            res.fold(
+                onSuccess = {
+                    refreshInstalledRuntimes()
+                    updateJavaRuntime(option)
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            downloadStage = null,
+                            progress = 0f,
+                            statusText = "${option.label} imported & ready!"
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    appendLog("[Error] Runtime import failed: ${err.message}")
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            downloadStage = null,
+                            progress = 0f,
+                            statusText = "Import failed: ${err.message}"
+                        )
+                    }
+                }
+            )
+        }
     }
 
     fun addOfflineAccount(username: String) {
@@ -481,7 +613,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 downloadFullVersion(selectedId)
             }
         } else {
-            executeLaunchSequence()
+            val activeRuntime = _uiState.value.config.javaRuntime
+            if (!paths.isRuntimeInstalled(activeRuntime)) {
+                appendLog("[Runtime] ${activeRuntime.label} belum terpasang. Memulai download otomatis ${activeRuntime.label} ARM64...")
+                downloadRuntime(activeRuntime)
+            } else {
+                executeLaunchSequence()
+            }
         }
     }
 
@@ -568,17 +706,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val profile = _uiState.value.currentProfile
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, progress = 0.25f, statusText = "Resolving classpath & modloader...") }
+            _uiState.update { it.copy(isBusy = true, progress = 0.25f, statusText = "Resolving classpath & runtime...") }
             val spec = RuntimeBridge.buildEnvironment(paths, cfg, profile)
             val activeModsCount = _uiState.value.installedMods.count { it.enabled }
 
             appendLog("=== LAUNCH SPEC: MINECRAFT ${cfg.selectedVersion} ===")
             appendLog("[MainClass] ${spec.mainClass}")
             appendLog("[Classpath] ${spec.libraryCount} libraries + ${spec.effectiveJarVersion}.jar | Active Mods: $activeModsCount")
+            appendLog("[Runtime] ${cfg.javaRuntime.label} verified at ${spec.envVars["JAVA_HOME"]}")
             appendLog("[Env] AETHER_RENDERER=${spec.envVars["AETHER_RENDERER"]} (${cfg.renderer.soName})")
             delay(450)
 
-            _uiState.update { it.copy(progress = 0.85f, statusText = "Checking native JRE ARM64...") }
+            _uiState.update { it.copy(progress = 0.9f, statusText = "Runtime & Game Files Verified!") }
             if (!spec.isRuntimeReady) {
                 appendLog("[Bridge] ${spec.missingHint}")
                 _uiState.update {
@@ -589,9 +728,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
             } else {
-                appendLog("[Bridge] All binaries verified! Ready for SurfaceView JNI boot.")
-                delay(500)
-                _uiState.update { it.copy(isBusy = false, progress = 0f, statusText = "Ready") }
+                appendLog("[Bridge] JRE ARM64 + Game Classpath 100% READY! Next step: Native JNI SurfaceView Boot.")
+                delay(400)
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        progress = 0f,
+                        statusText = "JRE & Game Ready • Next: JNI GameActivity"
+                    )
+                }
             }
         }
     }

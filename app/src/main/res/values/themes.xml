@@ -2,6 +2,6 @@
 <resources>
     <style name="Theme.AetherLauncher" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowFullscreen">true</item>
-        <item name="android:windowBackground">#080B10</item>
+        <item name="android:windowBackground">#0A0406</item>
     </style>
 </resources>

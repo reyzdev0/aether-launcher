@@ -1,12 +1,13 @@
 package com.aether.launcher.core
 
 import android.content.Context
+import com.aether.launcher.model.JavaRuntimeOption
 import org.json.JSONObject
 import java.io.File
 
 class AetherPaths(context: Context) {
     val rootDir: File = File(context.getExternalFilesDir(null) ?: context.filesDir, "aether_data")
-    val runtimesDir: File = File(rootDir, "runtimes")
+    val internalRuntimesDir: File = File(context.filesDir, "runtimes")
     val minecraftDir: File = File(rootDir, "minecraft")
     val versionsDir: File = File(minecraftDir, "versions")
     val librariesDir: File = File(minecraftDir, "libraries")
@@ -19,7 +20,7 @@ class AetherPaths(context: Context) {
 
     fun ensureStructure(): List<String> {
         val dirs = listOf(
-            rootDir, runtimesDir, minecraftDir,
+            rootDir, internalRuntimesDir, minecraftDir,
             versionsDir, librariesDir, assetsDir,
             assetIndexesDir, assetObjectsDir,
             modsDir, controlsDir, logsDir
@@ -31,6 +32,17 @@ class AetherPaths(context: Context) {
             }
         }
         return created
+    }
+
+    fun getRuntimeDir(option: JavaRuntimeOption): File = File(internalRuntimesDir, option.folderName)
+
+    fun isRuntimeInstalled(option: JavaRuntimeOption): Boolean {
+        val dir = getRuntimeDir(option)
+        if (!dir.exists()) return false
+        val libJli = File(dir, "lib/jli/libjli.so")
+        val libJliAlt = File(dir, "lib/libjli.so")
+        val javaBin = File(dir, "bin/java")
+        return libJli.exists() || libJliAlt.exists() || javaBin.exists()
     }
 
     fun getVersionDir(versionId: String): File = File(versionsDir, versionId).apply { mkdirs() }
@@ -65,7 +77,8 @@ class AetherPaths(context: Context) {
             val parentReady = getVersionJarFile(parentId).exists() && getVersionJsonFile(parentId).exists()
             parentReady && (getVersionCompleteMarker(versionId).exists() || jsonFile.length() > 100L)
         } else {
-            getVersionJarFile(versionId).exists() && getVersionCompleteMarker(versionId).exists()
+            val jarFile = getVersionJarFile(versionId)
+            jarFile.exists() && (getVersionCompleteMarker(versionId).exists() || jarFile.length() > 1_000_000L)
         }
     }
 }

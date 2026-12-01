@@ -11,7 +11,7 @@ val TextSecondary = Color(0xFF94A3B8)
 
 @Composable
 fun AetherLauncherTheme(
-    preset: LauncherThemePreset = LauncherThemePreset.AETHER_CYBER,
+    preset: LauncherThemePreset = LauncherThemePreset.CRIMSON_CORE,
     content: @Composable () -> Unit
 ) {
     val primary = Color(preset.primaryHex)

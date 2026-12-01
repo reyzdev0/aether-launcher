@@ -23,8 +23,10 @@ object RuntimeBridge {
         config: LaunchConfig,
         profile: PlayerProfile
     ): EnvironmentSpec {
-        val runtimeFolder = File(paths.runtimesDir, config.javaRuntime.folderName)
-        val libJli = File(runtimeFolder, "lib/jli/libjli.so")
+        val runtimeFolder = paths.getRuntimeDir(config.javaRuntime)
+        val libJli = File(runtimeFolder, "lib/jli/libjli.so").takeIf { it.exists() }
+            ?: File(runtimeFolder, "lib/libjli.so")
+        val javaBin = File(runtimeFolder, "bin/java")
         val selectedJsonFile = paths.getVersionJsonFile(config.selectedVersion)
 
         val classpathSet = linkedSetOf<String>()
@@ -65,6 +67,7 @@ object RuntimeBridge {
         val env = mutableMapOf(
             "HOME" to paths.rootDir.absolutePath,
             "JAVA_HOME" to runtimeFolder.absolutePath,
+            "LD_LIBRARY_PATH" to "${runtimeFolder.absolutePath}/lib:${runtimeFolder.absolutePath}/lib/jli:${paths.rootDir.absolutePath}/native",
             "AETHER_RENDERER" to config.renderer.envKey,
             "LIBGL_ES" to "3",
             "AETHER_RES_SCALE" to config.resolutionScale.toString()
@@ -91,7 +94,7 @@ object RuntimeBridge {
         val jvmArgsList = mutableListOf(
             "-Xms${minOf(512, config.ramAllocationMb)}M",
             "-Xmx${config.ramAllocationMb}M",
-            "-Djava.library.path=${paths.rootDir.absolutePath}/native",
+            "-Djava.library.path=${paths.rootDir.absolutePath}/native:${runtimeFolder.absolutePath}/lib",
             "-Dorg.lwjgl.opengl.libname=${config.renderer.soName}"
         )
         jvmArgsList.addAll(config.jvmArgs.split(" ").filter { it.isNotBlank() })
@@ -109,10 +112,11 @@ object RuntimeBridge {
             )
         )
 
-        val ready = libJli.exists() && clientJar.exists()
+        val runtimeInstalled = libJli.exists() || javaBin.exists()
+        val ready = runtimeInstalled && clientJar.exists()
         val hint = when {
-            !clientJar.exists() -> "Base JAR ($effectiveJarVersion.jar) belum terunduh. Instal versi vanilla $effectiveJarVersion dulu."
-            !libJli.exists() -> "Modded/Game files siap ($libCount libs, Main: ${mainClass.substringAfterLast('.')})! Menunggu Native JRE ARM64 di ${runtimeFolder.name}."
+            !clientJar.exists() -> "Base JAR ($effectiveJarVersion.jar) belum ada. Instal versi vanilla $effectiveJarVersion dulu."
+            !runtimeInstalled -> "Runtime ${config.javaRuntime.label} belum terpasang! Klik GET ${config.javaRuntime.label} untuk mengunduh."
             else -> null
         }
 

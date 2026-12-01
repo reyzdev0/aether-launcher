@@ -1,7 +1,9 @@
 package com.aether.launcher.ui
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,11 +26,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aether.launcher.R
 import com.aether.launcher.model.*
 import com.aether.launcher.ui.theme.TextPrimary
 import com.aether.launcher.ui.theme.TextSecondary
@@ -123,6 +128,8 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
                     onRamChange = viewModel::updateRam,
                     onRendererChange = viewModel::updateRenderer,
                     onRuntimeChange = viewModel::updateJavaRuntime,
+                    onDownloadRuntime = viewModel::downloadRuntime,
+                    onImportRuntime = viewModel::importRuntimeArchive,
                     onScaleChange = viewModel::updateResolutionScale,
                     onJvmArgsChange = viewModel::updateJvmArgs
                 )
@@ -188,19 +195,18 @@ private fun CompactSidebar(
                     .clickable { onAnnouncementClick() }
                     .padding(horizontal = 4.dp, vertical = 4.dp)
             ) {
-                Box(
+                Image(
+                    painter = painterResource(id = R.mipmap.ic_launcher),
+                    contentDescription = "Aether Logo",
+                    contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(24.dp)
+                        .size(26.dp)
                         .clip(RoundedCornerShape(7.dp))
-                        .background(Brush.linearGradient(listOf(primary, secondary))),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Rounded.Bolt, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
-                }
+                )
                 Spacer(Modifier.width(7.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text("AETHER", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, color = TextPrimary, letterSpacing = 0.8.sp)
-                    Text("$versionName • MODS", fontSize = 9.sp, color = primary, fontWeight = FontWeight.Bold)
+                    Text("$versionName • JRE", fontSize = 9.sp, color = primary, fontWeight = FontWeight.Bold)
                 }
                 Icon(Icons.Rounded.Campaign, contentDescription = "News", tint = primary, modifier = Modifier.size(14.dp))
             }
@@ -210,7 +216,7 @@ private fun CompactSidebar(
             CompactNavItem("Play", Icons.Rounded.PlayArrow, activeTab == 0) { onTabSelected(0) }
             CompactNavItem("Versions", Icons.Rounded.Layers, activeTab == 1) { onTabSelected(1) }
             CompactNavItem("Mods & Fabric", Icons.Rounded.Extension, activeTab == 2) { onTabSelected(2) }
-            CompactNavItem("Settings", Icons.Rounded.Tune, activeTab == 3) { onTabSelected(3) }
+            CompactNavItem("Settings & JRE", Icons.Rounded.Tune, activeTab == 3) { onTabSelected(3) }
         }
 
         Row(
@@ -276,6 +282,7 @@ private fun CompactHomeTab(
     val secondary = MaterialTheme.colorScheme.secondary
     val isInstalled = state.installedVersionIds.contains(state.config.selectedVersion)
     val isPartial = state.partialVersionIds.contains(state.config.selectedVersion)
+    val isRuntimeReady = state.installedRuntimes.contains(state.config.javaRuntime)
     val activeModsCount = state.installedMods.count { it.enabled }
     val logListState = rememberLazyListState()
 
@@ -336,13 +343,14 @@ private fun CompactHomeTab(
                         overflow = TextOverflow.Ellipsis
                     )
                     when {
-                        isInstalled -> StatusPill("READY", secondary)
+                        isInstalled && isRuntimeReady -> StatusPill("ALL READY", secondary)
+                        isInstalled && !isRuntimeReady -> StatusPill("NEEDS ${state.config.javaRuntime.label}", Color(0xFFF59E0B))
                         isPartial -> StatusPill("NEEDS BASE JAR", Color(0xFF38BDF8))
                         else -> StatusPill("NOT INSTALLED", Color(0xFFF59E0B))
                     }
                 }
                 Text(
-                    "${state.config.renderer.shortName} • ${state.config.javaRuntime.label} • ${state.config.ramAllocationMb}MB • $activeModsCount Mods",
+                    "${state.config.renderer.shortName} • ${state.config.javaRuntime.label} (${if (isRuntimeReady) "OK" else "Missing"}) • ${state.config.ramAllocationMb}MB • $activeModsCount Mods",
                     color = TextSecondary,
                     fontSize = 11.sp
                 )
@@ -350,7 +358,7 @@ private fun CompactHomeTab(
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SmallActionChip(text = "Version", icon = Icons.Rounded.SwapHoriz, onClick = onOpenVersions)
-                SmallActionChip(text = "Renderer", icon = Icons.Rounded.Memory, onClick = onOpenSettings)
+                SmallActionChip(text = "JRE / Renderer", icon = Icons.Rounded.Memory, onClick = onOpenSettings)
             }
         }
 
@@ -367,8 +375,8 @@ private fun CompactHomeTab(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("SYSTEM & MODLOADER CONSOLE", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                Text("Fabric Meta Live", color = secondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                Text("SYSTEM, RUNTIME & MODLOADER CONSOLE", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text(if (isRuntimeReady) "${state.config.javaRuntime.label} Active" else "No JRE", color = if (isRuntimeReady) secondary else Color(0xFFF59E0B), fontSize = 9.sp, fontFamily = FontFamily.Monospace)
             }
             Spacer(Modifier.height(4.dp))
             LazyColumn(state = logListState, modifier = Modifier.fillMaxSize()) {
@@ -378,7 +386,7 @@ private fun CompactHomeTab(
                         color = when {
                             log.contains("[Error]") -> Color(0xFFF87171)
                             log.contains("[Done]") -> secondary
-                            log.contains("[Fabric]") || log.contains("[Mods]") || log.contains("[Bridge]") -> primary
+                            log.contains("[Runtime]") || log.contains("[Fabric]") || log.contains("[Mods]") || log.contains("[Bridge]") -> primary
                             else -> Color(0xFFCBD5E1)
                         },
                         fontFamily = FontFamily.Monospace,
@@ -431,13 +439,13 @@ private fun CompactHomeTab(
                 shape = RoundedCornerShape(8.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isInstalled) secondary else primary,
+                    containerColor = if (isInstalled && isRuntimeReady) secondary else primary,
                     contentColor = Color.Black
                 ),
                 modifier = Modifier.height(34.dp)
             ) {
                 Icon(
-                    imageVector = if (isInstalled) Icons.Rounded.PlayArrow else Icons.Rounded.Download,
+                    imageVector = if (isInstalled && isRuntimeReady) Icons.Rounded.PlayArrow else Icons.Rounded.Download,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp)
                 )
@@ -445,7 +453,8 @@ private fun CompactHomeTab(
                 Text(
                     text = when {
                         state.isBusy -> "SYNCING..."
-                        isInstalled -> "PLAY"
+                        isInstalled && isRuntimeReady -> "PLAY"
+                        isInstalled && !isRuntimeReady -> "GET ${state.config.javaRuntime.label}"
                         isPartial -> "SYNC BASE"
                         else -> "INSTALL"
                     },
@@ -595,7 +604,7 @@ private fun CompactModsAndLoadersTab(
     onSelectLoader: (String) -> Unit,
     onInstallFabric: () -> Unit,
     onRefreshFabricVersions: () -> Unit,
-    onImportMod: (android.net.Uri) -> Unit,
+    onImportMod: (Uri) -> Unit,
     onToggleMod: (ModItem) -> Unit,
     onDeleteMod: (ModItem) -> Unit,
     onRefreshMods: () -> Unit
@@ -829,10 +838,22 @@ private fun CompactSettingsAndThemeTab(
     onRamChange: (Int) -> Unit,
     onRendererChange: (RendererBackend) -> Unit,
     onRuntimeChange: (JavaRuntimeOption) -> Unit,
+    onDownloadRuntime: (JavaRuntimeOption) -> Unit,
+    onImportRuntime: (Uri, JavaRuntimeOption) -> Unit,
     onScaleChange: (Float) -> Unit,
     onJvmArgsChange: (String) -> Unit
 ) {
     val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+    var pendingImportOption by remember { mutableStateOf(JavaRuntimeOption.JRE_21) }
+
+    val runtimePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onImportRuntime(uri, pendingImportOption)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -845,8 +866,89 @@ private fun CompactSettingsAndThemeTab(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Renderer, Engine & Launcher Theme", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-            StatusPill(text = "AUTO-SAVED", color = MaterialTheme.colorScheme.secondary)
+            Text("Java Runtime Manager, Renderer & Theme", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+            StatusPill(text = "AUTO-SAVED", color = secondary)
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(elevatedColor)
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Rounded.Terminal, contentDescription = null, tint = primary, modifier = Modifier.size(16.dp))
+                    Text("Java Runtime ARM64 (Auto-Download / Import .tar.xz)", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                StatusPill(text = "INTERNAL EXEC", color = secondary)
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                JavaRuntimeOption.entries.forEach { rt ->
+                    val selected = state.config.javaRuntime == rt
+                    val installed = state.installedRuntimes.contains(rt)
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) primary.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.25f))
+                            .border(1.dp, if (selected) primary else Color.White.copy(alpha = 0.06f), RoundedCornerShape(8.dp))
+                            .clickable { onRuntimeChange(rt) }
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(rt.label, color = if (selected) primary else TextPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            StatusPill(
+                                text = if (installed) "INSTALLED" else "MISSING",
+                                color = if (installed) secondary else Color(0xFFF59E0B)
+                            )
+                        }
+                        Text(rt.description, color = TextSecondary, fontSize = 9.sp)
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = { onDownloadRuntime(rt) },
+                                enabled = !state.isBusy,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (installed) Color.White.copy(alpha = 0.12f) else primary,
+                                    contentColor = if (installed) TextPrimary else Color.Black
+                                ),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.weight(1f).height(26.dp)
+                            ) {
+                                Text(if (installed) "Reinstall" else "Download", fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    pendingImportOption = rt
+                                    runtimePickerLauncher.launch(arrayOf("*/*"))
+                                },
+                                enabled = !state.isBusy,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.height(26.dp)
+                            ) {
+                                Text("Import", fontSize = 9.sp, color = TextPrimary)
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         Column(
@@ -974,23 +1076,6 @@ private fun CompactSettingsAndThemeTab(
                 .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Java Runtime:", color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                JavaRuntimeOption.entries.forEach { rt ->
-                    val selected = state.config.javaRuntime == rt
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (selected) primary.copy(alpha = 0.2f) else Color.Black.copy(alpha = 0.25f))
-                            .border(1.dp, if (selected) primary else Color.Transparent, RoundedCornerShape(6.dp))
-                            .clickable { onRuntimeChange(rt) }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(rt.label, color = if (selected) primary else TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-
             OutlinedTextField(
                 value = state.config.jvmArgs,
                 onValueChange = onJvmArgsChange,
