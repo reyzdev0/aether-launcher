@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,7 +38,6 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
     var showAccountDialog by remember { mutableStateOf(false) }
 
     val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.secondary
     val bg = MaterialTheme.colorScheme.background
     val surface = MaterialTheme.colorScheme.surface.copy(alpha = state.glassOpacity)
     val surfaceElevated = Color.White.copy(alpha = 0.05f)
@@ -54,7 +54,6 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
             .padding(8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Compact Sidebar Rail (148dp instead of oversized 210dp)
         CompactSidebar(
             activeTab = state.activeTab,
             onTabSelected = viewModel::selectTab,
@@ -64,7 +63,6 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
             onProfileClick = { showAccountDialog = true }
         )
 
-        // Main Workspace Card
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -79,6 +77,7 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
                     state = state,
                     elevatedColor = surfaceElevated,
                     onPrimaryAction = viewModel::downloadOrLaunch,
+                    onCancelAction = viewModel::cancelActiveTask,
                     onOpenVersions = { viewModel.selectTab(1) },
                     onOpenSettings = { viewModel.selectTab(3) }
                 )
@@ -87,7 +86,7 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
                     elevatedColor = surfaceElevated,
                     onToggleSnapshots = viewModel::toggleSnapshots,
                     onSelectVersion = viewModel::selectVersion,
-                    onDownloadVersion = viewModel::downloadSelectedVersion,
+                    onDownloadVersion = viewModel::downloadFullVersion,
                     onRefresh = viewModel::loadMojangVersions
                 )
                 2 -> CompactModulesTab(elevatedColor = surfaceElevated, pathsSummary = viewModel.paths.rootDir.absolutePath)
@@ -146,7 +145,6 @@ private fun CompactSidebar(
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            // Compact Brand Header
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
@@ -163,7 +161,7 @@ private fun CompactSidebar(
                 Spacer(Modifier.width(7.dp))
                 Column {
                     Text("AETHER", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, color = TextPrimary, letterSpacing = 0.8.sp)
-                    Text("v0.2 CORE", fontSize = 9.sp, color = primary, fontWeight = FontWeight.Bold)
+                    Text("v0.3 ENGINE", fontSize = 9.sp, color = primary, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -175,7 +173,6 @@ private fun CompactSidebar(
             CompactNavItem("Settings", Icons.Rounded.Tune, activeTab == 3) { onTabSelected(3) }
         }
 
-        // Compact Account Pill
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -230,15 +227,24 @@ private fun CompactHomeTab(
     state: LauncherUiState,
     elevatedColor: Color,
     onPrimaryAction: () -> Unit,
+    onCancelAction: () -> Unit,
     onOpenVersions: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
-    val isDownloaded = state.downloadedVersionIds.contains(state.config.selectedVersion)
+    val isInstalled = state.installedVersionIds.contains(state.config.selectedVersion)
+    val isPartial = state.partialVersionIds.contains(state.config.selectedVersion)
+    val logListState = rememberLazyListState()
+
+    LaunchedEffect(state.consoleLogs.size) {
+        if (state.consoleLogs.isNotEmpty()) {
+            logListState.animateScrollToItem(state.consoleLogs.size - 1)
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Slim Top Info Strip
+        // Top Info Strip
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -261,10 +267,11 @@ private fun CompactHomeTab(
                         fontSize = 14.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
-                    StatusPill(
-                        text = if (isDownloaded) "INSTALLED" else "NOT DOWNLOADED",
-                        color = if (isDownloaded) secondary else Color(0xFFF59E0B)
-                    )
+                    when {
+                        isInstalled -> StatusPill("FULL VERIFIED", secondary)
+                        isPartial -> StatusPill("PARTIAL / RESUME", Color(0xFF38BDF8))
+                        else -> StatusPill("NOT INSTALLED", Color(0xFFF59E0B))
+                    }
                 }
                 Text(
                     "${state.config.renderer.shortName} • ${state.config.javaRuntime.label} • ${state.config.ramAllocationMb}MB RAM",
@@ -279,7 +286,7 @@ private fun CompactHomeTab(
             }
         }
 
-        // Compact Foundation Console Log
+        // System & Download Console
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -293,17 +300,18 @@ private fun CompactHomeTab(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("SYSTEM & RUNTIME CONSOLE", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                Text("Dir: /files/aether_data", color = TextSecondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                Text("SYSTEM & DOWNLOAD CONSOLE", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text("SHA-1 Verified Pipeline", color = secondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
             }
             Spacer(Modifier.height(4.dp))
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(state = logListState, modifier = Modifier.fillMaxSize()) {
                 items(state.consoleLogs) { log ->
                     Text(
                         text = log,
                         color = when {
                             log.contains("[Error]") -> Color(0xFFF87171)
-                            log.contains("[Bridge]") -> primary
+                            log.contains("[Done]") -> secondary
+                            log.contains("[Stage") || log.contains("[Bridge]") -> primary
                             else -> Color(0xFFCBD5E1)
                         },
                         fontFamily = FontFamily.Monospace,
@@ -314,7 +322,7 @@ private fun CompactHomeTab(
             }
         }
 
-        // Slim Bottom Action Bar
+        // Bottom Action Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -322,7 +330,7 @@ private fun CompactHomeTab(
                 .background(elevatedColor)
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(state.statusText, color = TextSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -338,28 +346,42 @@ private fun CompactHomeTab(
                 )
             }
 
+            if (state.isBusy) {
+                OutlinedButton(
+                    onClick = onCancelAction,
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Cancel", modifier = Modifier.size(15.dp), tint = Color(0xFFF87171))
+                    Spacer(Modifier.width(4.dp))
+                    Text("CANCEL", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF87171))
+                }
+            }
+
             Button(
                 onClick = onPrimaryAction,
                 enabled = !state.isBusy,
                 shape = RoundedCornerShape(8.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isDownloaded) secondary else primary,
+                    containerColor = if (isInstalled) secondary else primary,
                     contentColor = Color.Black
                 ),
                 modifier = Modifier.height(34.dp)
             ) {
                 Icon(
-                    imageVector = if (isDownloaded) Icons.Rounded.PlayArrow else Icons.Rounded.Download,
+                    imageVector = if (isInstalled) Icons.Rounded.PlayArrow else Icons.Rounded.Download,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(Modifier.width(5.dp))
                 Text(
                     text = when {
-                        state.isBusy -> "WORKING..."
-                        isDownloaded -> "PLAY"
-                        else -> "DOWNLOAD"
+                        state.isBusy -> "SYNCING..."
+                        isInstalled -> "PLAY"
+                        isPartial -> "RESUME"
+                        else -> "INSTALL"
                     },
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 12.sp
@@ -390,7 +412,7 @@ private fun CompactVersionsTab(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Version Manager", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+            Text("Version Manager (Full Client + Libs + Assets)", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Snapshots", color = TextSecondary, fontSize = 11.sp)
                 Switch(
@@ -412,7 +434,8 @@ private fun CompactVersionsTab(
             LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 items(filtered) { version ->
                     val isSelected = version.id == state.config.selectedVersion
-                    val isCached = state.downloadedVersionIds.contains(version.id)
+                    val isComplete = state.installedVersionIds.contains(version.id)
+                    val isPartial = state.partialVersionIds.contains(version.id)
 
                     Row(
                         modifier = Modifier
@@ -431,19 +454,25 @@ private fun CompactVersionsTab(
                                 text = version.type.uppercase(),
                                 color = if (version.type == "release") secondary else primary
                             )
-                            if (isCached) {
-                                StatusPill(text = "CACHED", color = secondary)
+                            if (isComplete) {
+                                StatusPill(text = "VERIFIED", color = secondary)
+                            } else if (isPartial) {
+                                StatusPill(text = "PARTIAL", color = Color(0xFF38BDF8))
                             }
                         }
 
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(version.releaseTime, color = TextSecondary, fontSize = 10.sp)
-                            if (!isCached) {
+                            if (!isComplete) {
                                 IconButton(
-                                    onClick = { onDownloadVersion(version.id) },
+                                    onClick = {
+                                        onSelectVersion(version.id)
+                                        onDownloadVersion(version.id)
+                                    },
+                                    enabled = !state.isBusy,
                                     modifier = Modifier.size(24.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Download, contentDescription = "Download", tint = primary, modifier = Modifier.size(15.dp))
+                                    Icon(Icons.Rounded.Download, contentDescription = "Install", tint = primary, modifier = Modifier.size(15.dp))
                                 }
                             }
                         }
@@ -469,9 +498,9 @@ private fun CompactModulesTab(elevatedColor: Color, pathsSummary: String) {
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ModuleMiniCard(
-                title = "Modloader Engine",
-                desc = "Siap untuk integrasi Fabric, Quilt & Forge JSON patcher ke /minecraft/mods.",
-                badge = "FOLDER READY",
+                title = "Full Mojang Sync",
+                desc = "Parallel multi-threaded downloader dengan verifikasi SHA-1 untuk libraries & assets.",
+                badge = "ACTIVE",
                 badgeColor = secondary,
                 elevatedColor = elevatedColor,
                 modifier = Modifier.weight(1f)
@@ -479,7 +508,7 @@ private fun CompactModulesTab(elevatedColor: Color, pathsSummary: String) {
             ModuleMiniCard(
                 title = "Virtual Touch HUD",
                 desc = "Layer overlay kontrol sentuh (WASD, Mouse, Hotbar) di atas LWJGL SurfaceView.",
-                badge = "PLANNED",
+                badge = "NEXT STEP",
                 badgeColor = primary,
                 elevatedColor = elevatedColor,
                 modifier = Modifier.weight(1f)
@@ -496,9 +525,9 @@ private fun CompactModulesTab(elevatedColor: Color, pathsSummary: String) {
         ) {
             Text("ACTIVE SANDBOX PATHS", color = primary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             Text("Root: $pathsSummary", color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+            Text("• /minecraft/libraries   -> Dependensi LWJGL, Netty, Guava, Authlib", color = TextSecondary, fontSize = 10.sp)
+            Text("• /minecraft/assets      -> Asset Index & Objects (SHA-1 hashed)", color = TextSecondary, fontSize = 10.sp)
             Text("• /runtimes/jre21-arm64  -> Tempat ekstrak OpenJDK ARM64", color = TextSecondary, fontSize = 10.sp)
-            Text("• /minecraft/versions    -> Client JAR & JSON resmi Mojang", color = TextSecondary, fontSize = 10.sp)
-            Text("• /minecraft/mods        -> File .jar mod Fabric/Forge", color = TextSecondary, fontSize = 10.sp)
         }
     }
 }
@@ -547,7 +576,6 @@ private fun CompactSettingsAndThemeTab(
     ) {
         Text("Renderer, Engine & Launcher Theme", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
 
-        // Renderer Selection (Including LTW)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -579,7 +607,6 @@ private fun CompactSettingsAndThemeTab(
             }
         }
 
-        // Launcher Theme Presets + Glass Opacity
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -624,7 +651,6 @@ private fun CompactSettingsAndThemeTab(
             }
         }
 
-        // Java Runtime & RAM Row
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(
                 modifier = Modifier
@@ -667,7 +693,6 @@ private fun CompactSettingsAndThemeTab(
             }
         }
 
-        // Java Runtime & Custom JVM Args
         Column(
             modifier = Modifier
                 .fillMaxWidth()

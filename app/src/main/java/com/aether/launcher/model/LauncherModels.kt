@@ -19,6 +19,23 @@ data class MinecraftVersion(
     val releaseTime: String
 )
 
+data class DownloadTaskItem(
+    val url: String,
+    val destinationPath: String,
+    val sha1: String,
+    val size: Long,
+    val label: String
+)
+
+data class DownloadStageProgress(
+    val stageName: String, // "Metadata", "Client JAR", "Libraries", "Assets"
+    val overallProgress: Float,
+    val currentFileLabel: String,
+    val completedCount: Int,
+    val totalCount: Int,
+    val downloadedBytes: Long
+)
+
 enum class RendererBackend(
     val shortName: String,
     val fullName: String,

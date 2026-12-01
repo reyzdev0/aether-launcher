@@ -14,6 +14,8 @@ class AetherPaths(context: Context) {
     val versionsDir: File = File(minecraftDir, "versions")
     val librariesDir: File = File(minecraftDir, "libraries")
     val assetsDir: File = File(minecraftDir, "assets")
+    val assetIndexesDir: File = File(assetsDir, "indexes")
+    val assetObjectsDir: File = File(assetsDir, "objects")
     val modsDir: File = File(minecraftDir, "mods")
     val controlsDir: File = File(rootDir, "controls")
     val logsDir: File = File(rootDir, "logs")
@@ -22,6 +24,7 @@ class AetherPaths(context: Context) {
         val dirs = listOf(
             rootDir, runtimesDir, minecraftDir,
             versionsDir, librariesDir, assetsDir,
+            assetIndexesDir, assetObjectsDir,
             modsDir, controlsDir, logsDir
         )
         val created = mutableListOf<String>()
@@ -36,6 +39,17 @@ class AetherPaths(context: Context) {
     fun getVersionDir(versionId: String): File = File(versionsDir, versionId).apply { mkdirs() }
     fun getVersionJsonFile(versionId: String): File = File(getVersionDir(versionId), "$versionId.json")
     fun getVersionJarFile(versionId: String): File = File(getVersionDir(versionId), "$versionId.jar")
-    fun getInstalledRuntimes(): List<String> =
-        runtimesDir.listFiles()?.filter { it.isDirectory }?.map { it.name } ?: emptyList()
+    fun getVersionCompleteMarker(versionId: String): File = File(getVersionDir(versionId), ".complete")
+    fun getAssetIndexFile(indexId: String): File = File(assetIndexesDir, "$indexId.json")
+    fun getAssetObjectFile(hash: String): File {
+        val prefix = hash.take(2)
+        val subDir = File(assetObjectsDir, prefix).apply { mkdirs() }
+        return File(subDir, hash)
+    }
+
+    fun isVersionFullyInstalled(versionId: String): Boolean {
+        return getVersionJarFile(versionId).exists() &&
+            getVersionJsonFile(versionId).exists() &&
+            getVersionCompleteMarker(versionId).exists()
+    }
 }

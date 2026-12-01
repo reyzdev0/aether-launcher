@@ -7,6 +7,7 @@ import com.aether.launcher.core.AetherPaths
 import com.aether.launcher.core.RuntimeBridge
 import com.aether.launcher.model.*
 import com.aether.launcher.network.MojangRepository
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,11 +25,13 @@ data class LauncherUiState(
         PlayerProfile("Steve_MC", AccountType.MICROSOFT)
     ),
     val versions: List<MinecraftVersion> = emptyList(),
-    val downloadedVersionIds: Set<String> = emptySet(),
+    val installedVersionIds: Set<String> = emptySet(),
+    val partialVersionIds: Set<String> = emptySet(),
     val isLoadingVersions: Boolean = false,
     val showSnapshots: Boolean = false,
     val config: LaunchConfig = LaunchConfig(),
     val isBusy: Boolean = false,
+    val downloadStage: DownloadStageProgress? = null,
     val progress: Float = 0f,
     val statusText: String = "Idle • Ready",
     val consoleLogs: List<String> = emptyList()
@@ -37,6 +40,7 @@ data class LauncherUiState(
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
     val paths = AetherPaths(application.applicationContext)
     private val repository = MojangRepository()
+    private var activeJob: Job? = null
 
     private val _uiState = MutableStateFlow(LauncherUiState())
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
@@ -47,7 +51,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (created.isNotEmpty()) {
             appendLog("[Core] Created directories: ${created.joinToString()}")
         }
-        refreshDownloadedCache()
+        refreshInstalledVersions()
         loadMojangVersions()
     }
 
@@ -114,12 +118,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         appendLog("[Auth] Active profile: ${profile.username}")
     }
 
-    private fun refreshDownloadedCache() {
-        val cached = paths.versionsDir.listFiles()
-            ?.filter { it.isDirectory && paths.getVersionJarFile(it.name).exists() }
-            ?.map { it.name }
-            ?.toSet() ?: emptySet()
-        _uiState.update { it.copy(downloadedVersionIds = cached) }
+    private fun refreshInstalledVersions() {
+        val dirs = paths.versionsDir.listFiles()?.filter { it.isDirectory } ?: emptyList()
+        val completeSet = mutableSetOf<String>()
+        val partialSet = mutableSetOf<String>()
+
+        dirs.forEach { dir ->
+            val id = dir.name
+            if (paths.isVersionFullyInstalled(id)) {
+                completeSet.add(id)
+            } else if (paths.getVersionJarFile(id).exists() || paths.getVersionJsonFile(id).exists()) {
+                partialSet.add(id)
+            }
+        }
+        _uiState.update {
+            it.copy(installedVersionIds = completeSet, partialVersionIds = partialSet)
+        }
     }
 
     fun loadMojangVersions() {
@@ -141,37 +155,89 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun downloadOrLaunch() {
         if (_uiState.value.isBusy) return
         val selectedId = _uiState.value.config.selectedVersion
-        val isDownloaded = _uiState.value.downloadedVersionIds.contains(selectedId)
+        val isComplete = _uiState.value.installedVersionIds.contains(selectedId)
 
-        if (!isDownloaded) {
-            downloadSelectedVersion(selectedId)
+        if (!isComplete) {
+            downloadFullVersion(selectedId)
         } else {
             executeLaunchSequence()
         }
     }
 
-    fun downloadSelectedVersion(versionId: String) {
+    fun downloadFullVersion(versionId: String) {
+        if (_uiState.value.isBusy) return
         val targetVersion = _uiState.value.versions.find { it.id == versionId }
             ?: MinecraftVersion(versionId, "release", "", "")
 
-        viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, progress = 0.05f, statusText = "Preparing download...") }
-            appendLog("[Download] Starting core download for $versionId...")
-
-            val res = repository.downloadVersionCore(targetVersion, paths) { pct, msg ->
-                _uiState.update { it.copy(progress = pct, statusText = msg) }
+        activeJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    progress = 0.02f,
+                    downloadStage = null,
+                    statusText = "Starting full download for $versionId..."
+                )
             }
 
+            val res = repository.downloadFullVersion(
+                version = targetVersion,
+                paths = paths,
+                onLog = { msg -> appendLog(msg) },
+                onProgress = { stage ->
+                    val mbDone = String.format("%.1f MB", stage.downloadedBytes / (1024f * 1024f))
+                    val detail = if (stage.totalCount > 1) {
+                        "[${stage.stageName} ${stage.completedCount}/${stage.totalCount}] ${stage.currentFileLabel} ($mbDone)"
+                    } else {
+                        "[${stage.stageName}] ${stage.currentFileLabel} ($mbDone)"
+                    }
+                    _uiState.update {
+                        it.copy(
+                            downloadStage = stage,
+                            progress = stage.overallProgress,
+                            statusText = detail
+                        )
+                    }
+                }
+            )
+
             res.fold(
-                onSuccess = { jarFile ->
-                    refreshDownloadedCache()
-                    appendLog("[Download] Saved ${jarFile.name} (${jarFile.length() / 1024} KB)")
-                    _uiState.update { it.copy(isBusy = false, progress = 0f, statusText = "Downloaded $versionId") }
+                onSuccess = {
+                    refreshInstalledVersions()
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            downloadStage = null,
+                            progress = 0f,
+                            statusText = "$versionId fully installed & verified!"
+                        )
+                    }
                 },
                 onFailure = { err ->
-                    appendLog("[Error] Download failed: ${err.message}")
-                    _uiState.update { it.copy(isBusy = false, progress = 0f, statusText = "Download error") }
+                    refreshInstalledVersions()
+                    appendLog("[Error] ${err.message}")
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            downloadStage = null,
+                            progress = 0f,
+                            statusText = "Interrupted: ${err.message} (Tap Download to resume)"
+                        )
+                    }
                 }
+            )
+        }
+    }
+
+    fun cancelActiveTask() {
+        activeJob?.cancel()
+        refreshInstalledVersions()
+        appendLog("[Download] Cancelled by user. Existing verified files are cached for resume.")
+        _uiState.update {
+            it.copy(
+                isBusy = false,
+                downloadStage = null,
+                progress = 0f,
+                statusText = "Cancelled • Cached files saved"
             )
         }
     }
@@ -181,23 +247,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val profile = _uiState.value.currentProfile
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, progress = 0.2f, statusText = "Building runtime environment...") }
+            _uiState.update { it.copy(isBusy = true, progress = 0.25f, statusText = "Building classpath & runtime spec...") }
             val spec = RuntimeBridge.buildEnvironment(paths, cfg, profile)
 
             appendLog("=== LAUNCH SPEC: MINECRAFT ${cfg.selectedVersion} ===")
+            appendLog("[Classpath] ${spec.libraryCount} libraries + ${cfg.selectedVersion}.jar | AssetIndex: ${spec.assetIndexId}")
             appendLog("[Env] AETHER_RENDERER=${spec.envVars["AETHER_RENDERER"]} (${cfg.renderer.soName})")
             appendLog("[Env] JAVA_HOME=${spec.envVars["JAVA_HOME"]}")
-            appendLog("[JVM] ${spec.jvmCommand.take(5).joinToString(" ")} ...")
             delay(500)
 
-            _uiState.update { it.copy(progress = 0.8f, statusText = "Checking native binaries...") }
+            _uiState.update { it.copy(progress = 0.85f, statusText = "Checking native JRE ARM64...") }
             if (!spec.isRuntimeReady) {
                 appendLog("[Bridge] ${spec.missingHint}")
                 _uiState.update {
                     it.copy(
                         isBusy = false,
                         progress = 0f,
-                        statusText = spec.missingHint ?: "Waiting for native runtime"
+                        statusText = spec.missingHint ?: "Waiting for native JRE"
                     )
                 }
             } else {
@@ -209,7 +275,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun appendLog(line: String) {
-        _uiState.update { it.copy(consoleLogs = (it.consoleLogs + line).takeLast(60)) }
+        _uiState.update { it.copy(consoleLogs = (it.consoleLogs + line).takeLast(80)) }
     }
 
     private fun fallbackVersions(): List<MinecraftVersion> = listOf(

@@ -1,16 +1,26 @@
 package com.aether.launcher.network
 
 import com.aether.launcher.core.AetherPaths
+import com.aether.launcher.core.RuntimeBridge
+import com.aether.launcher.model.DownloadStageProgress
+import com.aether.launcher.model.DownloadTaskItem
 import com.aether.launcher.model.MinecraftVersion
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.*
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 class MojangRepository {
-    private val client = OkHttpClient()
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+
     private val manifestUrl = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 
     suspend fun fetchVersions(): Result<List<MinecraftVersion>> = withContext(Dispatchers.IO) {
@@ -44,57 +54,262 @@ class MojangRepository {
     }
 
     /**
-     * Foundation downloader: fetches version metadata JSON & client.jar into AetherPaths.
+     * Full 4-Stage Minecraft Downloader:
+     * 1. Version JSON Metadata
+     * 2. Client JAR (SHA-1 verified)
+     * 3. Libraries (filtered by Linux/JVM rules, parallel 6 workers)
+     * 4. Asset Index & Asset Objects (sounds, lang, textures, parallel 8 workers)
      */
-    suspend fun downloadVersionCore(
+    suspend fun downloadFullVersion(
         version: MinecraftVersion,
         paths: AetherPaths,
-        onProgress: (Float, String) -> Unit
-    ): Result<File> = withContext(Dispatchers.IO) {
+        onLog: (String) -> Unit,
+        onProgress: (DownloadStageProgress) -> Unit
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             if (version.url.isBlank()) {
                 return@withContext Result.failure(Exception("Offline mode: version URL unavailable"))
             }
 
-            onProgress(0.15f, "Downloading ${version.id}.json...")
-            val metaReq = Request.Builder().url(version.url).build()
-            val metaBody = client.newCall(metaReq).execute().use { res ->
-                if (!res.isSuccessful) return@withContext Result.failure(Exception("Meta HTTP ${res.code}"))
-                res.body?.string() ?: return@withContext Result.failure(Exception("Empty version meta"))
-            }
+            val totalBytes = AtomicLong(0L)
 
+            // STAGE 1: Metadata JSON
+            onProgress(DownloadStageProgress("Metadata", 0.03f, "${version.id}.json", 0, 1, 0L))
+            onLog("[Stage 1/4] Fetching ${version.id}.json metadata...")
+            val metaBody = fetchString(version.url)
             val jsonFile = paths.getVersionJsonFile(version.id)
             jsonFile.writeText(metaBody)
-
             val metaJson = JSONObject(metaBody)
+
+            // STAGE 2: Client JAR
             val clientObj = metaJson.getJSONObject("downloads").getJSONObject("client")
             val clientUrl = clientObj.getString("url")
+            val clientSha1 = clientObj.optString("sha1", "")
             val clientSize = clientObj.optLong("size", 1L)
-
-            onProgress(0.35f, "Downloading ${version.id}.jar (${clientSize / (1024 * 1024)} MB)...")
             val jarFile = paths.getVersionJarFile(version.id)
-            val jarReq = Request.Builder().url(clientUrl).build()
 
-            client.newCall(jarReq).execute().use { res ->
-                if (!res.isSuccessful) return@withContext Result.failure(Exception("JAR HTTP ${res.code}"))
-                val input = res.body?.byteStream() ?: return@withContext Result.failure(Exception("No JAR stream"))
-                jarFile.outputStream().use { output ->
-                    val buffer = ByteArray(8192)
-                    var bytesRead: Int
-                    var totalRead = 0L
-                    while (input.read(buffer).also { bytesRead = it } != -1) {
-                        output.write(buffer, 0, bytesRead)
-                        totalRead += bytesRead
-                        val pct = 0.35f + (0.60f * (totalRead.toFloat() / clientSize.coerceAtLeast(1L)))
-                        onProgress(pct.coerceIn(0.35f, 0.95f), "Downloading client.jar (${(totalRead / 1024)} KB)...")
-                    }
+            onProgress(DownloadStageProgress("Client JAR", 0.08f, "${version.id}.jar", 0, 1, totalBytes.get()))
+            onLog("[Stage 2/4] Downloading ${version.id}.jar (${clientSize / (1024 * 1024)} MB)...")
+            downloadSingleFileWithRetry(
+                task = DownloadTaskItem(clientUrl, jarFile.absolutePath, clientSha1, clientSize, "${version.id}.jar"),
+                bytesCounter = totalBytes
+            )
+            onProgress(DownloadStageProgress("Client JAR", 0.22f, "${version.id}.jar", 1, 1, totalBytes.get()))
+
+            // STAGE 3: Libraries
+            val libTasks = mutableListOf<DownloadTaskItem>()
+            val libsArray = metaJson.optJSONArray("libraries")
+            if (libsArray != null) {
+                for (i in 0 until libsArray.length()) {
+                    val libObj = libsArray.getJSONObject(i)
+                    if (!RuntimeBridge.isRuleAllowed(libObj)) continue
+                    val artifact = libObj.optJSONObject("downloads")?.optJSONObject("artifact") ?: continue
+                    val path = artifact.optString("path", "")
+                    val url = artifact.optString("url", "")
+                    if (path.isEmpty() || url.isEmpty()) continue
+
+                    val dest = File(paths.librariesDir, path)
+                    libTasks.add(
+                        DownloadTaskItem(
+                            url = url,
+                            destinationPath = dest.absolutePath,
+                            sha1 = artifact.optString("sha1", ""),
+                            size = artifact.optLong("size", 0L),
+                            label = dest.name
+                        )
+                    )
                 }
             }
 
-            onProgress(1.0f, "Version ${version.id} core ready!")
-            Result.success(jarFile)
+            onLog("[Stage 3/4] Syncing ${libTasks.size} Java libraries...")
+            downloadBatchParallel(
+                tasks = libTasks,
+                concurrency = 6,
+                stageName = "Libraries",
+                progressStart = 0.22f,
+                progressEnd = 0.55f,
+                bytesCounter = totalBytes,
+                onProgress = onProgress
+            )
+
+            // STAGE 4: Asset Index & Objects
+            val assetIndexObj = metaJson.getJSONObject("assetIndex")
+            val assetIndexId = assetIndexObj.getString("id")
+            val assetIndexUrl = assetIndexObj.getString("url")
+
+            onLog("[Stage 4/4] Fetching asset index '$assetIndexId'...")
+            val assetIndexBody = fetchString(assetIndexUrl)
+            paths.getAssetIndexFile(assetIndexId).writeText(assetIndexBody)
+
+            val objectsJson = JSONObject(assetIndexBody).getJSONObject("objects")
+            val assetTasks = mutableListOf<DownloadTaskItem>()
+            val keys = objectsJson.keys()
+            while (keys.hasNext()) {
+                val logicalName = keys.next()
+                val obj = objectsJson.getJSONObject(logicalName)
+                val hash = obj.getString("hash")
+                val size = obj.optLong("size", 0L)
+                val prefix = hash.take(2)
+                val destFile = paths.getAssetObjectFile(hash)
+
+                assetTasks.add(
+                    DownloadTaskItem(
+                        url = "https://resources.download.minecraft.net/$prefix/$hash",
+                        destinationPath = destFile.absolutePath,
+                        sha1 = hash,
+                        size = size,
+                        label = logicalName.substringAfterLast('/')
+                    )
+                )
+            }
+
+            onLog("[Stage 4/4] Syncing ${assetTasks.size} game assets (sounds, textures, lang)...")
+            downloadBatchParallel(
+                tasks = assetTasks,
+                concurrency = 8,
+                stageName = "Assets",
+                progressStart = 0.55f,
+                progressEnd = 0.99f,
+                bytesCounter = totalBytes,
+                onProgress = onProgress
+            )
+
+            // Mark version as 100% complete
+            paths.getVersionCompleteMarker(version.id).writeText(
+                "version=${version.id}
+libraries=${libTasks.size}
+assets=${assetTasks.size}
+"
+            )
+            onProgress(
+                DownloadStageProgress(
+                    stageName = "Complete",
+                    overallProgress = 1.0f,
+                    currentFileLabel = "All files verified",
+                    completedCount = assetTasks.size,
+                    totalCount = assetTasks.size,
+                    downloadedBytes = totalBytes.get()
+                )
+            )
+            onLog("[Done] ${version.id} complete! (${libTasks.size} libraries + ${assetTasks.size} assets verified)")
+            Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    private suspend fun downloadBatchParallel(
+        tasks: List<DownloadTaskItem>,
+        concurrency: Int,
+        stageName: String,
+        progressStart: Float,
+        progressEnd: Float,
+        bytesCounter: AtomicLong,
+        onProgress: (DownloadStageProgress) -> Unit
+    ) = coroutineScope {
+        if (tasks.isEmpty()) return@coroutineScope
+        val completed = AtomicInteger(0)
+        val total = tasks.size
+        val index = AtomicInteger(0)
+
+        val workers = List(concurrency) {
+            async(Dispatchers.IO) {
+                while (true) {
+                    val i = index.getAndIncrement()
+                    if (i >= total) break
+                    val task = tasks[i]
+                    downloadSingleFileWithRetry(task, bytesCounter)
+                    val done = completed.incrementAndGet()
+                    if (done % 5 == 0 || done == total) {
+                        val ratio = done.toFloat() / total.toFloat()
+                        val overall = progressStart + (progressEnd - progressStart) * ratio
+                        onProgress(
+                            DownloadStageProgress(
+                                stageName = stageName,
+                                overallProgress = overall,
+                                currentFileLabel = task.label,
+                                completedCount = done,
+                                totalCount = total,
+                                downloadedBytes = bytesCounter.get()
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        workers.awaitAll()
+    }
+
+    private fun downloadSingleFileWithRetry(
+        task: DownloadTaskItem,
+        bytesCounter: AtomicLong,
+        maxRetries: Int = 3
+    ) {
+        val destFile = File(task.destinationPath)
+        destFile.parentFile?.mkdirs()
+
+        // Skip download if file already exists and passes SHA-1 verification
+        if (destFile.exists() && destFile.length() > 0L) {
+            if (task.sha1.isEmpty() || verifySha1(destFile, task.sha1)) {
+                return
+            }
+            destFile.delete()
+        }
+
+        var lastError: Exception? = null
+        for (attempt in 1..maxRetries) {
+            try {
+                val req = Request.Builder().url(task.url).build()
+                client.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) throw Exception("HTTP ${res.code} for ${task.label}")
+                    val bodyStream = res.body?.byteStream() ?: throw Exception("Empty stream for ${task.label}")
+                    val tempFile = File(destFile.parentFile, "${destFile.name}.tmp")
+                    tempFile.outputStream().use { out ->
+                        val buf = ByteArray(8192)
+                        var read: Int
+                        while (bodyStream.read(buf).also { read = it } != -1) {
+                            out.write(buf, 0, read)
+                            bytesCounter.addAndGet(read.toLong())
+                        }
+                    }
+                    if (task.sha1.isNotEmpty() && !verifySha1(tempFile, task.sha1)) {
+                        tempFile.delete()
+                        throw Exception("SHA-1 mismatch for ${task.label}")
+                    }
+                    if (destFile.exists()) destFile.delete()
+                    tempFile.renameTo(destFile)
+                    return
+                }
+            } catch (e: Exception) {
+                lastError = e
+                Thread.sleep(250L * attempt)
+            }
+        }
+        throw lastError ?: Exception("Failed to download ${task.label}")
+    }
+
+    private fun fetchString(url: String): String {
+        val req = Request.Builder().url(url).build()
+        client.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) throw Exception("HTTP ${res.code} fetching $url")
+            return res.body?.string() ?: throw Exception("Empty response from $url")
+        }
+    }
+
+    private fun verifySha1(file: File, expectedSha1: String): Boolean {
+        return try {
+            val digest = MessageDigest.getInstance("SHA-1")
+            file.inputStream().use { fis ->
+                val buffer = ByteArray(8192)
+                var read: Int
+                while (fis.read(buffer).also { read = it } != -1) {
+                    digest.update(buffer, 0, read)
+                }
+            }
+            val hex = digest.digest().joinToString("") { "%02x".format(it) }
+            hex.equals(expectedSha1, ignoreCase = true)
+        } catch (_: Exception) {
+            false
         }
     }
 }
