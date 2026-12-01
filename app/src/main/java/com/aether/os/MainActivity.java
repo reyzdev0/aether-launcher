@@ -113,9 +113,10 @@ public class MainActivity extends Activity {
         base("home","AETHER",false);
         LinearLayout hero = new LinearLayout(this); hero.setOrientation(LinearLayout.VERTICAL);
         hero.setPadding(dp(20),dp(20),dp(20),dp(20));
-        hero.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-            new int[]{Color.rgb(75,54,145),Color.rgb(29,89,125),Color.rgb(23,29,52)}));
-        hero.setCornerRadius(dp(26));
+        GradientDrawable heroBackground = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            new int[]{Color.rgb(75,54,145),Color.rgb(29,89,125),Color.rgb(23,29,52)});
+        heroBackground.setCornerRadius(dp(26));
+        hero.setBackground(heroBackground);
         TextView over=text("TUESDAY  •  YOUR SPACE",11,Color.rgb(220,218,255)); over.setLetterSpacing(.12f);
         hero.addView(over);
         clockText=text("21:23",52,Color.WHITE); clockText.setTypeface(Typeface.create("sans-serif-light",0));
