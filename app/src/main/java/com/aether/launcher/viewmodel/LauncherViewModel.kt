@@ -46,7 +46,7 @@ data class LauncherUiState(
     val isLoadingFabric: Boolean = false,
     val installedMods: List<ModItem> = emptyList(),
     val announcement: UpdateAnnouncement = UpdateAnnouncement(
-        versionCode = 8,
+        versionCode = 9,
         versionName = "v0.3.4",
         title = "Fabric Installer, OptiFine & Mod Manager",
         date = "Dec 2026",

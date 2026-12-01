@@ -48,9 +48,6 @@ class AetherPaths(context: Context) {
         return File(subDir, hash)
     }
 
-    /**
-     * Resolves parent version ID if the profile JSON declares "inheritsFrom" (e.g., Fabric, OptiFine, Forge).
-     */
     fun getParentVersionId(versionId: String): String? {
         val jsonFile = getVersionJsonFile(versionId)
         if (!jsonFile.exists()) return null
@@ -63,9 +60,6 @@ class AetherPaths(context: Context) {
         }
     }
 
-    /**
-     * Checks if a version (either vanilla or modded profile with inheritsFrom) is ready to launch.
-     */
     fun isVersionFullyInstalled(versionId: String): Boolean {
         val jsonFile = getVersionJsonFile(versionId)
         if (!jsonFile.exists()) return false
