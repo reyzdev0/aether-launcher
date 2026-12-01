@@ -12,8 +12,8 @@ android {
         applicationId = "com.aether.launcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0-alpha"
+        versionCode = 2
+        versionName = "0.2.0-foundation"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -64,7 +64,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
-    // Coroutines & Networking for Mojang Version Manifest API
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

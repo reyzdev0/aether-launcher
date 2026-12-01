@@ -1,16 +1,12 @@
-# Aether Launcher (`com.aether.launcher`)
+# Aether Launcher v0.2 (`com.aether.launcher`)
 
-Modern Android Minecraft: Java Edition Launcher starter built with **Kotlin** and **Jetpack Compose (Material 3)**.
+Compact Modern Android Minecraft: Java Edition Launcher Foundation.
 
-## Included Features
-- **Landscape Gaming Dashboard**: Sidebar navigation rail, live console output, and launch progress pipeline.
-- **Live Mojang Version Manifest**: Fetches official `release` and `snapshot` versions directly from `piston-meta.mojang.com`.
-- **Engine & JVM Settings**: RAM allocation slider (1GB–8GB), Graphics Renderer switcher (`GL4ES`, `Zink`, `ANGLE`), Java Runtime selector (`JRE 8 / 17 / 21`), resolution scaling, and custom JVM flags.
-- **Account Manager**: Switch between Offline/Local profiles and Microsoft account placeholders.
-- **GitHub Actions Ready**: Pre-configured `.github/workflows/build.yml` that builds `app-debug.apk` without SDK setup errors.
-
-## Next Steps for Native Execution
-To run actual Minecraft Java `.jar` files on Android, integrate:
-1. **ARM64 OpenJDK Runtime** (JRE 8/17/21 extracted into `filesDir/runtimes`).
-2. **LWJGL3 Android Port + GL4ES / Zink** native `.so` libraries via JNI (`SurfaceView`).
-3. **Microsoft OAuth2 (MSA -> Xbox Live -> XSTS -> Minecraft Token)** authentication flow.
+## What's New in v2
+- **Compact Landscape UI**: Slim 148dp navigation rail, compact 34dp action buttons, and dense status cards tailored for mobile screens.
+- **LTW Renderer Support**: Added `LTW (OpenGL 3.x+ / Shaders)` (`libltw.so`) alongside `GL4ES`, `Zink`, and `ANGLE` in `RendererBackend` and `RuntimeBridge`.
+- **Launcher Theme Engine**: Live theme switcher (`Aether Cyan`, `Emerald Void`, `Crimson Pulse`, `Amethyst Dusk`) + adjustable card glass opacity slider.
+- **Core Foundation Modules**:
+  - `AetherPaths.kt`: Auto-creates `/files/aether_data/{runtimes,minecraft/versions,libraries,assets,mods,controls,logs}`.
+  - `MojangRepository.kt`: Downloads real `{version}.json` and `{version}.jar` from Mojang Piston API into local storage.
+  - `RuntimeBridge.kt`: Prepares environment variables (`POJAV_RENDERER=opengles3_ltw`, `JAVA_HOME`, `AETHER_RES_SCALE`) and JVM arguments ready for native JRE/LWJGL hook.

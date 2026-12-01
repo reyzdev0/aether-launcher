@@ -1,28 +1,64 @@
 package com.aether.launcher.model
 
 enum class AccountType(val label: String) {
-    MICROSOFT("Microsoft Account"),
-    OFFLINE("Offline / Local")
+    MICROSOFT("Microsoft"),
+    OFFLINE("Offline")
 }
 
 data class PlayerProfile(
     val username: String,
     val accountType: AccountType,
-    val uuid: String = "00000000-0000-0000-0000-000000000000"
+    val uuid: String = "00000000-0000-0000-0000-000000000000",
+    val accessToken: String = "0"
 )
 
 data class MinecraftVersion(
     val id: String,
-    val type: String, // release, snapshot, old_beta, old_alpha
+    val type: String,
     val url: String,
     val releaseTime: String
 )
 
+enum class RendererBackend(
+    val shortName: String,
+    val fullName: String,
+    val envKey: String,
+    val soName: String,
+    val badge: String
+) {
+    LTW("LTW", "LTW (OpenGL 3.x+ / Shaders)", "LTW", "libltw.so", "RECOMMENDED"),
+    GL4ES("GL4ES", "GL4ES (OpenGL 2.1 Fast)", "GL4ES", "libgl4es_114.so", "FAST"),
+    ZINK("Zink", "Zink (Vulkan -> OpenGL 4.6)", "ZINK", "libOSMesa.so", "VULKAN"),
+    ANGLE("ANGLE", "ANGLE (OpenGL ES Translator)", "ANGLE", "libEGL_angle.so", "COMPAT")
+}
+
+enum class JavaRuntimeOption(
+    val label: String,
+    val folderName: String
+) {
+    JRE_21("JRE 21", "jre21-arm64"),
+    JRE_17("JRE 17", "jre17-arm64"),
+    JRE_8("JRE 8", "jre8-arm64")
+}
+
+enum class LauncherThemePreset(
+    val title: String,
+    val primaryHex: Long,
+    val secondaryHex: Long,
+    val bgHex: Long,
+    val surfaceHex: Long
+) {
+    AETHER_CYBER("Aether Cyan", 0xFF00E5FF, 0xFF10B981, 0xFF080B10, 0xFF111622),
+    EMERALD_VOID("Emerald Void", 0xFF10B981, 0xFF34D399, 0xFF070D0B, 0xFF0F1916),
+    CRIMSON_CORE("Crimson Pulse", 0xFFF43F5E, 0xFFFB7185, 0xFF0E080B, 0xFF1A1015),
+    AMETHYST_DUSK("Amethyst Dusk", 0xFFA855F7, 0xFF38BDF8, 0xFF0A0812, 0xFF141122)
+}
+
 data class LaunchConfig(
     val selectedVersion: String = "1.21.4",
     val ramAllocationMb: Int = 2048,
-    val renderer: String = "GL4ES (OpenGL 2.1)",
-    val javaRuntime: String = "Internal JRE 21 (ARM64)",
-    val resolutionScale: Float = 1.0f,
+    val renderer: RendererBackend = RendererBackend.LTW,
+    val javaRuntime: JavaRuntimeOption = JavaRuntimeOption.JRE_21,
+    val resolutionScale: Float = 0.85f,
     val jvmArgs: String = "-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200"
 )

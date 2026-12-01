@@ -1,11 +1,11 @@
 package com.aether.launcher.viewmodel
 
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.aether.launcher.model.AccountType
-import com.aether.launcher.model.LaunchConfig
-import com.aether.launcher.model.MinecraftVersion
-import com.aether.launcher.model.PlayerProfile
+import com.aether.launcher.core.AetherPaths
+import com.aether.launcher.core.RuntimeBridge
+import com.aether.launcher.model.*
 import com.aether.launcher.network.MojangRepository
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,38 +15,53 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class LauncherUiState(
-    val activeTab: Int = 0, // 0: Play, 1: Versions, 2: Mods & Controls, 3: Settings
+    val activeTab: Int = 0, // 0: Home, 1: Versions, 2: Mods & Controls, 3: Settings & Theme
+    val themePreset: LauncherThemePreset = LauncherThemePreset.AETHER_CYBER,
+    val glassOpacity: Float = 0.85f,
     val currentProfile: PlayerProfile = PlayerProfile("AetherPlayer", AccountType.OFFLINE),
     val profiles: List<PlayerProfile> = listOf(
         PlayerProfile("AetherPlayer", AccountType.OFFLINE),
-        PlayerProfile("Steve_Pro", AccountType.MICROSOFT)
+        PlayerProfile("Steve_MC", AccountType.MICROSOFT)
     ),
     val versions: List<MinecraftVersion> = emptyList(),
+    val downloadedVersionIds: Set<String> = emptySet(),
     val isLoadingVersions: Boolean = false,
-    val versionError: String? = null,
     val showSnapshots: Boolean = false,
     val config: LaunchConfig = LaunchConfig(),
-    val isLaunching: Boolean = false,
-    val launchProgress: Float = 0f,
-    val launchStatusText: String = "Ready to launch",
-    val consoleLogs: List<String> = listOf(
-        "[AetherCore] Launcher initialized (com.aether.launcher)",
-        "[AetherCore] Waiting for launch command..."
-    )
+    val isBusy: Boolean = false,
+    val progress: Float = 0f,
+    val statusText: String = "Idle • Ready",
+    val consoleLogs: List<String> = emptyList()
 )
 
-class LauncherViewModel : ViewModel() {
+class LauncherViewModel(application: Application) : AndroidViewModel(application) {
+    val paths = AetherPaths(application.applicationContext)
     private val repository = MojangRepository()
 
     private val _uiState = MutableStateFlow(LauncherUiState())
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
 
     init {
+        val created = paths.ensureStructure()
+        appendLog("[Core] AetherPaths initialized at ${paths.rootDir.absolutePath}")
+        if (created.isNotEmpty()) {
+            appendLog("[Core] Created directories: ${created.joinToString()}")
+        }
+        refreshDownloadedCache()
         loadMojangVersions()
     }
 
     fun selectTab(index: Int) {
         _uiState.update { it.copy(activeTab = index) }
+    }
+
+    fun setThemePreset(preset: LauncherThemePreset) {
+        _uiState.update { it.copy(themePreset = preset) }
+        appendLog("[Theme] Switched theme to ${preset.title}")
+    }
+
+    fun setGlassOpacity(opacity: Float) {
+        _uiState.update { it.copy(glassOpacity = opacity) }
     }
 
     fun toggleSnapshots(enabled: Boolean) {
@@ -60,21 +75,21 @@ class LauncherViewModel : ViewModel() {
                 activeTab = 0
             )
         }
-        appendLog("[Profile] Selected Minecraft version: $versionId")
+        appendLog("[Version] Selected $versionId")
     }
 
     fun updateRam(ramMb: Int) {
         _uiState.update { it.copy(config = it.config.copy(ramAllocationMb = ramMb)) }
     }
 
-    fun updateRenderer(renderer: String) {
+    fun updateRenderer(renderer: RendererBackend) {
         _uiState.update { it.copy(config = it.config.copy(renderer = renderer)) }
-        appendLog("[Graphics] Renderer switched to $renderer")
+        appendLog("[Renderer] Selected ${renderer.fullName}")
     }
 
-    fun updateJavaRuntime(runtime: String) {
+    fun updateJavaRuntime(runtime: JavaRuntimeOption) {
         _uiState.update { it.copy(config = it.config.copy(javaRuntime = runtime)) }
-        appendLog("[JVM] Runtime switched to $runtime")
+        appendLog("[Runtime] Selected ${runtime.label}")
     }
 
     fun updateResolutionScale(scale: Float) {
@@ -87,107 +102,114 @@ class LauncherViewModel : ViewModel() {
 
     fun addOfflineAccount(username: String) {
         if (username.isBlank()) return
-        val newProfile = PlayerProfile(username.trim(), AccountType.OFFLINE)
+        val profile = PlayerProfile(username.trim(), AccountType.OFFLINE)
         _uiState.update {
-            it.copy(
-                profiles = it.profiles + newProfile,
-                currentProfile = newProfile
-            )
+            it.copy(profiles = it.profiles + profile, currentProfile = profile)
         }
-        appendLog("[Auth] Added & switched to offline profile: ${newProfile.username}")
+        appendLog("[Auth] Added offline account: ${profile.username}")
     }
 
     fun switchProfile(profile: PlayerProfile) {
         _uiState.update { it.copy(currentProfile = profile) }
-        appendLog("[Auth] Active profile: ${profile.username} (${profile.accountType.label})")
+        appendLog("[Auth] Active profile: ${profile.username}")
+    }
+
+    private fun refreshDownloadedCache() {
+        val cached = paths.versionsDir.listFiles()
+            ?.filter { it.isDirectory && paths.getVersionJarFile(it.name).exists() }
+            ?.map { it.name }
+            ?.toSet() ?: emptySet()
+        _uiState.update { it.copy(downloadedVersionIds = cached) }
     }
 
     fun loadMojangVersions() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingVersions = true, versionError = null) }
-            val result = repository.fetchVersions()
-            result.fold(
+            _uiState.update { it.copy(isLoadingVersions = true) }
+            repository.fetchVersions().fold(
                 onSuccess = { list ->
-                    _uiState.update {
-                        it.copy(
-                            versions = list,
-                            isLoadingVersions = false
-                        )
-                    }
-                    appendLog("[Network] Fetched ${list.size} versions from Mojang Piston API.")
+                    _uiState.update { it.copy(versions = list, isLoadingVersions = false) }
+                    appendLog("[API] Loaded ${list.size} versions from Mojang Piston.")
                 },
-                onFailure = { err ->
-                    _uiState.update {
-                        it.copy(
-                            isLoadingVersions = false,
-                            versionError = err.message ?: "Failed to load versions",
-                            versions = fallbackVersions()
-                        )
-                    }
-                    appendLog("[Warning] Offline mode: loaded cached version list.")
+                onFailure = {
+                    _uiState.update { it.copy(isLoadingVersions = false, versions = fallbackVersions()) }
+                    appendLog("[API] Offline fallback version list loaded.")
                 }
             )
         }
     }
 
-    fun launchGame() {
-        if (_uiState.value.isLaunching) return
+    fun downloadOrLaunch() {
+        if (_uiState.value.isBusy) return
+        val selectedId = _uiState.value.config.selectedVersion
+        val isDownloaded = _uiState.value.downloadedVersionIds.contains(selectedId)
+
+        if (!isDownloaded) {
+            downloadSelectedVersion(selectedId)
+        } else {
+            executeLaunchSequence()
+        }
+    }
+
+    fun downloadSelectedVersion(versionId: String) {
+        val targetVersion = _uiState.value.versions.find { it.id == versionId }
+            ?: MinecraftVersion(versionId, "release", "", "")
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, progress = 0.05f, statusText = "Preparing download...") }
+            appendLog("[Download] Starting core download for $versionId...")
+
+            val res = repository.downloadVersionCore(targetVersion, paths) { pct, msg ->
+                _uiState.update { it.copy(progress = pct, statusText = msg) }
+            }
+
+            res.fold(
+                onSuccess = { jarFile ->
+                    refreshDownloadedCache()
+                    appendLog("[Download] Saved ${jarFile.name} (${jarFile.length() / 1024} KB)")
+                    _uiState.update { it.copy(isBusy = false, progress = 0f, statusText = "Downloaded $versionId") }
+                },
+                onFailure = { err ->
+                    appendLog("[Error] Download failed: ${err.message}")
+                    _uiState.update { it.copy(isBusy = false, progress = 0f, statusText = "Download error") }
+                }
+            )
+        }
+    }
+
+    private fun executeLaunchSequence() {
         val cfg = _uiState.value.config
         val profile = _uiState.value.currentProfile
 
         viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isLaunching = true,
-                    launchProgress = 0.1f,
-                    launchStatusText = "Verifying ${cfg.selectedVersion} assets..."
-                )
-            }
-            appendLog("=== LAUNCHING MINECRAFT ${cfg.selectedVersion} ===")
-            appendLog("[Auth] Player: ${profile.username} | Mode: ${profile.accountType.label}")
-            delay(600)
+            _uiState.update { it.copy(isBusy = true, progress = 0.2f, statusText = "Building runtime environment...") }
+            val spec = RuntimeBridge.buildEnvironment(paths, cfg, profile)
 
-            _uiState.update {
-                it.copy(
-                    launchProgress = 0.4f,
-                    launchStatusText = "Initializing ${cfg.javaRuntime}..."
-                )
-            }
-            appendLog("[JVM] Allocating ${cfg.ramAllocationMb}MB RAM | Args: ${cfg.jvmArgs}")
-            delay(600)
+            appendLog("=== LAUNCH SPEC: MINECRAFT ${cfg.selectedVersion} ===")
+            appendLog("[Env] AETHER_RENDERER=${spec.envVars["AETHER_RENDERER"]} (${cfg.renderer.soName})")
+            appendLog("[Env] JAVA_HOME=${spec.envVars["JAVA_HOME"]}")
+            appendLog("[JVM] ${spec.jvmCommand.take(5).joinToString(" ")} ...")
+            delay(500)
 
-            _uiState.update {
-                it.copy(
-                    launchProgress = 0.75f,
-                    launchStatusText = "Loading native bridge (${cfg.renderer})..."
-                )
-            }
-            appendLog("[Native] Binding OpenGL ES bridge -> ${cfg.renderer} (Scale: ${(cfg.resolutionScale * 100).toInt()}%)")
-            delay(700)
-
-            _uiState.update {
-                it.copy(
-                    launchProgress = 1.0f,
-                    launchStatusText = "Hook Native JRE + LWJGL here to start game window!"
-                )
-            }
-            appendLog("[Engine] Bootstrap sequence finished. Ready to hand over to SurfaceView/LWJGL.")
-            delay(1500)
-
-            _uiState.update {
-                it.copy(
-                    isLaunching = false,
-                    launchProgress = 0f,
-                    launchStatusText = "Ready to launch"
-                )
+            _uiState.update { it.copy(progress = 0.8f, statusText = "Checking native binaries...") }
+            if (!spec.isRuntimeReady) {
+                appendLog("[Bridge] ${spec.missingHint}")
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        progress = 0f,
+                        statusText = spec.missingHint ?: "Waiting for native runtime"
+                    )
+                }
+            } else {
+                appendLog("[Bridge] All binaries verified! Ready for SurfaceView JNI boot.")
+                delay(600)
+                _uiState.update { it.copy(isBusy = false, progress = 0f, statusText = "Ready") }
             }
         }
     }
 
     private fun appendLog(line: String) {
-        _uiState.update {
-            it.copy(consoleLogs = (it.consoleLogs + line).takeLast(50))
-        }
+        _uiState.update { it.copy(consoleLogs = (it.consoleLogs + line).takeLast(60)) }
     }
 
     private fun fallbackVersions(): List<MinecraftVersion> = listOf(
