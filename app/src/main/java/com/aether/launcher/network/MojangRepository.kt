@@ -136,9 +136,10 @@ class MojangRepository {
                 onProgress = onProgress
             )
 
-            paths.getVersionCompleteMarker(profileId).writeText("fabric_loader=$loaderVersion
+            val markerText = "fabric_loader=$loaderVersion
 mc=$mcVersion
-")
+"
+            paths.getVersionCompleteMarker(profileId).writeText(markerText)
             onProgress(DownloadStageProgress("Fabric Ready", 1.0f, profileId, libTasks.size, libTasks.size, totalBytes.get()))
             onLog("[Done] Fabric profile '$profileId' installed! Make sure base MC $mcVersion is also installed.")
             Result.success(profileId)
