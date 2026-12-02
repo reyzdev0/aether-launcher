@@ -24,6 +24,7 @@ data class LauncherUiState(
     val activeTab: Int = 0,
     val themePreset: LauncherThemePreset = LauncherThemePreset.CRIMSON_CORE,
     val glassOpacity: Float = 0.85f,
+    val controls: ControlsSettings = ControlsSettings(),
     val currentProfile: PlayerProfile = PlayerProfile("AetherPlayer", AccountType.OFFLINE),
     val profiles: List<PlayerProfile> = listOf(
         PlayerProfile("AetherPlayer", AccountType.OFFLINE),
@@ -50,14 +51,14 @@ data class LauncherUiState(
     val isLoadingFabric: Boolean = false,
     val installedMods: List<ModItem> = emptyList(),
     val announcement: UpdateAnnouncement = UpdateAnnouncement(
-        versionCode = 12,
-        versionName = "v0.3.7",
-        title = "Custom Crimson Aether Icon & JRE ARM64 Auto-Downloader",
+        versionCode = 13,
+        versionName = "v0.3.8",
+        title = "JRE Mirror Fix, In-Game Boot, Virtual Mouse & Full A-Z Controls",
         date = "Dec 2026",
         highlights = listOf(
-            "Ikon resmi baru Aether Launcher (Adaptive + Round Icon) sudah terpasang di APK.",
-            "1-Klik Auto-Download & Ekstraksi Native JRE 21, JRE 17, dan JRE 8 ARM64 langsung ke memori internal executable Android.",
-            "Mendukung import manual file arsip runtime (.tar.xz / .tar.gz / .zip) di tab Settings & JRE."
+            "Fix HTTP 404 Download JRE: Resolusi otomatis rilis ARM64 terbaru via GitHub Releases API + mirror cadangan.",
+            "In-Game Runtime Screen: Tombol PLAY langsung membuka layar game dengan SurfaceView, konsol JVM live, dan kontrol virtual.",
+            "Virtual Mouse (4 gaya pointer yang bisa diganti), Touch Gesture, & Full Keyboard A-Z / 1-9 / Simbol + Custom Button Mapper."
         )
     ),
     val showUpdateDialog: Boolean = false
@@ -89,6 +90,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 themePreset = saved.themePreset,
                 glassOpacity = saved.glassOpacity,
                 config = adjustedConfig,
+                controls = saved.controls,
                 profiles = saved.profiles,
                 currentProfile = saved.currentProfile,
                 showUpdateDialog = shouldShowPopup
@@ -180,6 +182,37 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val newConfig = _uiState.value.config.copy(resolutionScale = scale)
         prefsManager.saveConfig(newConfig)
         _uiState.update { it.copy(config = newConfig) }
+    }
+
+
+    fun updateControlsSettings(newControls: ControlsSettings) {
+        prefsManager.saveControls(newControls)
+        _uiState.update { it.copy(controls = newControls) }
+    }
+
+    fun addCustomControlButton(label: String, keyCode: String) {
+        if (label.isBlank() || keyCode.isBlank()) return
+        val current = _uiState.value.controls
+        val newBtn = VirtualControlButton(
+            id = "custom_${System.currentTimeMillis()}",
+            label = label.trim().uppercase().take(5),
+            keyCode = keyCode.trim(),
+            xFraction = 0.50f,
+            yFraction = 0.45f,
+            sizeDp = 44f
+        )
+        updateControlsSettings(current.copy(buttons = current.buttons + newBtn))
+        appendLog("[Controls] Added custom button '${newBtn.label}' -> ${newBtn.keyCode}")
+    }
+
+    fun removeControlButton(buttonId: String) {
+        val current = _uiState.value.controls
+        updateControlsSettings(current.copy(buttons = current.buttons.filterNot { it.id == buttonId }))
+    }
+
+    fun resetControlsDefault() {
+        updateControlsSettings(ControlsSettings())
+        appendLog("[Controls] Reset virtual controls & mouse to default layout.")
     }
 
     fun updateJvmArgs(args: String) {
@@ -734,15 +767,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
             } else {
-                appendLog("[Bridge] JRE ARM64 + Game Classpath 100% READY! Next step: Native JNI SurfaceView Boot.")
-                delay(400)
+                appendLog("[Bridge] JRE ARM64 + Game Classpath 100% READY! Launching GameActivity...")
+                delay(300)
                 _uiState.update {
                     it.copy(
                         isBusy = false,
                         progress = 0f,
-                        statusText = "JRE & Game Ready • Next: JNI GameActivity"
+                        statusText = "Entering Game (${cfg.selectedVersion})..."
                     )
                 }
+                val appContext = getApplication<Application>()
+                val intent = android.content.Intent(appContext, com.aether.launcher.game.GameActivity::class.java).apply {
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                appContext.startActivity(intent)
             }
         }
     }

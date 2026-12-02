@@ -12,8 +12,8 @@ android {
         applicationId = "com.aether.launcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.3.7-p35fix"
+        versionCode = 13
+        versionName = "0.3.8"
 
         vectorDrawables {
             useSupportLibrary = true

@@ -98,6 +98,70 @@ enum class LauncherThemePreset(
     AMETHYST_DUSK("Amethyst Dusk", 0xFFA855F7, 0xFF38BDF8, 0xFF0A0812, 0xFF141122)
 }
 
+enum class MouseCursorStyle(val label: String) {
+    CLASSIC_ARROW("Classic Arrow"),
+    CROSSHAIR("Crosshair (+)"),
+    NEON_DOT("Neon Ring"),
+    DIAMOND_SWORD("Blade Pointer")
+}
+
+data class VirtualControlButton(
+    val id: String,
+    val label: String,
+    val keyCode: String,
+    val xFraction: Float, // 0f..1f
+    val yFraction: Float, // 0f..1f
+    val sizeDp: Float = 46f,
+    val isToggle: Boolean = false
+)
+
+data class ControlsSettings(
+    val virtualMouseEnabled: Boolean = true,
+    val virtualControlsEnabled: Boolean = true,
+    val touchGesturesEnabled: Boolean = true,
+    val mouseCursorStyle: MouseCursorStyle = MouseCursorStyle.CLASSIC_ARROW,
+    val mouseSensitivity: Float = 1.2f,
+    val buttonOpacity: Float = 0.72f,
+    val buttonScale: Float = 1.0f,
+    val buttons: List<VirtualControlButton> = defaultControlButtons()
+)
+
+fun defaultControlButtons(): List<VirtualControlButton> = listOf(
+    // WASD Cluster (Bottom-Left)
+    VirtualControlButton("btn_w", "W", "KEY_W", 0.11f, 0.56f, 48f),
+    VirtualControlButton("btn_a", "A", "KEY_A", 0.04f, 0.72f, 48f),
+    VirtualControlButton("btn_s", "S", "KEY_S", 0.11f, 0.72f, 48f),
+    VirtualControlButton("btn_d", "D", "KEY_D", 0.18f, 0.72f, 48f),
+    VirtualControlButton("btn_shift", "SHF", "KEY_LEFTSHIFT", 0.04f, 0.56f, 44f, isToggle = true),
+    VirtualControlButton("btn_ctrl", "SPR", "KEY_LEFTCTRL", 0.18f, 0.56f, 44f, isToggle = true),
+
+    // Action Cluster (Bottom-Right)
+    VirtualControlButton("btn_jump", "SPC", "KEY_SPACE", 0.86f, 0.74f, 56f),
+    VirtualControlButton("btn_lmb", "ATK", "MOUSE_LEFT", 0.87f, 0.53f, 50f),
+    VirtualControlButton("btn_rmb", "USE", "MOUSE_RIGHT", 0.77f, 0.60f, 48f),
+    VirtualControlButton("btn_inv", "E", "KEY_E", 0.77f, 0.78f, 44f),
+    VirtualControlButton("btn_drop", "Q", "KEY_Q", 0.69f, 0.78f, 42f),
+
+    // Top Utility Bar
+    VirtualControlButton("btn_esc", "ESC", "KEY_ESCAPE", 0.03f, 0.06f, 40f),
+    VirtualControlButton("btn_chat", "T", "KEY_T", 0.10f, 0.06f, 40f),
+    VirtualControlButton("btn_f5", "F5", "KEY_F5", 0.17f, 0.06f, 40f),
+    VirtualControlButton("btn_tab", "TAB", "KEY_TAB", 0.24f, 0.06f, 40f),
+    VirtualControlButton("btn_mouse_toggle", "MSE", "TOGGLE_MOUSE", 0.83f, 0.06f, 42f),
+    VirtualControlButton("btn_kbd", "A-Z", "TOGGLE_KEYBOARD", 0.90f, 0.06f, 42f),
+
+    // Hotbar 1-9 (Bottom Center)
+    VirtualControlButton("btn_1", "1", "KEY_1", 0.28f, 0.86f, 34f),
+    VirtualControlButton("btn_2", "2", "KEY_2", 0.33f, 0.86f, 34f),
+    VirtualControlButton("btn_3", "3", "KEY_3", 0.38f, 0.86f, 34f),
+    VirtualControlButton("btn_4", "4", "KEY_4", 0.43f, 0.86f, 34f),
+    VirtualControlButton("btn_5", "5", "KEY_5", 0.48f, 0.86f, 34f),
+    VirtualControlButton("btn_6", "6", "KEY_6", 0.53f, 0.86f, 34f),
+    VirtualControlButton("btn_7", "7", "KEY_7", 0.58f, 0.86f, 34f),
+    VirtualControlButton("btn_8", "8", "KEY_8", 0.63f, 0.86f, 34f),
+    VirtualControlButton("btn_9", "9", "KEY_9", 0.68f, 0.86f, 34f)
+)
+
 data class LaunchConfig(
     val selectedVersion: String = "1.21.10",
     val ramAllocationMb: Int = 2048,

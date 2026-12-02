@@ -11,6 +11,7 @@ import okhttp3.Request
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
 import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
+import org.json.JSONArray
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.InputStream
@@ -24,18 +25,73 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
         .followRedirects(true)
         .build()
 
-    private fun getRuntimeUrls(option: JavaRuntimeOption): List<String> {
+    private fun resolveDynamicUrlsFromGitHub(option: JavaRuntimeOption): List<String> {
+        val majorTag = when (option) {
+            JavaRuntimeOption.JRE_21 -> "jre21"
+            JavaRuntimeOption.JRE_17 -> "jre17"
+            JavaRuntimeOption.JRE_8 -> "jre8"
+        }
+        val repos = listOf(
+            "PojavLauncherTeam/android-openjdk-build-multiarch",
+            "AngelAuraMC/android-openjdk-build-multiarch",
+            "ZalithLauncher/android-openjdk-build-multiarch"
+        )
+        val found = mutableListOf<String>()
+
+        for (repo in repos) {
+            try {
+                val apiUrl = "https://api.github.com/repos/$repo/releases?per_page=25"
+                val req = Request.Builder()
+                    .url(apiUrl)
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", "AetherLauncher-Android")
+                    .build()
+
+                client.newCall(req).execute().use { res ->
+                    if (res.isSuccessful) {
+                        val body = res.body?.string() ?: return@use
+                        val releases = JSONArray(body)
+                        for (i in 0 until releases.length()) {
+                            val rel = releases.getJSONObject(i)
+                            val tag = rel.optString("tag_name", "").lowercase()
+                            val name = rel.optString("name", "").lowercase()
+                            if (tag.contains(majorTag) || name.contains(majorTag)) {
+                                val assets = rel.optJSONArray("assets") ?: continue
+                                for (j in 0 until assets.length()) {
+                                    val asset = assets.getJSONObject(j)
+                                    val assetName = asset.optString("name", "").lowercase()
+                                    val dlUrl = asset.optString("browser_download_url", "")
+                                    if (dlUrl.isNotBlank() &&
+                                        assetName.contains("arm64") &&
+                                        (assetName.endsWith(".tar.xz") || assetName.endsWith(".tar.gz") || assetName.endsWith(".zip"))
+                                    ) {
+                                        found.add(dlUrl)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+            if (found.isNotEmpty()) break
+        }
+        return found
+    }
+
+    private fun getFallbackUrls(option: JavaRuntimeOption): List<String> {
         return when (option) {
             JavaRuntimeOption.JRE_21 -> listOf(
                 "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre21-ec28559-2024-03-19/jre21-arm64-2024-03-19-release.tar.xz",
-                "https://github.com/AngelAuraMC/android-openjdk-build-multiarch/releases/download/jre21-ec28559-2024-03-19/jre21-arm64-2024-03-19-release.tar.xz"
+                "https://api.adoptium.net/v3/binary/latest/21/ga/linux/aarch64/jre/hotspot/normal/eclipse?project=jdk"
             )
             JavaRuntimeOption.JRE_17 -> listOf(
                 "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre17-2023-09-29/jre17-arm64-2023-09-29-release.tar.xz",
-                "https://github.com/AngelAuraMC/android-openjdk-build-multiarch/releases/download/jre17-2023-09-29/jre17-arm64-2023-09-29-release.tar.xz"
+                "https://api.adoptium.net/v3/binary/latest/17/ga/linux/aarch64/jre/hotspot/normal/eclipse?project=jdk"
             )
             JavaRuntimeOption.JRE_8 -> listOf(
-                "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre8-2023-09-29/jre8-arm64-2023-09-29-release.tar.xz"
+                "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre8-2023-09-29/jre8-arm64-2023-09-29-release.tar.xz",
+                "https://api.adoptium.net/v3/binary/latest/8/ga/linux/aarch64/jre/hotspot/normal/eclipse?project=jdk"
             )
         }
     }
@@ -45,21 +101,36 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
         onLog: (String) -> Unit,
         onProgress: (DownloadStageProgress) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        val tempArchive = File(context.cacheDir, "${option.folderName}.tar.xz")
+        val tempArchive = File(context.cacheDir, "${option.folderName}_pkg")
         try {
-            val urls = getRuntimeUrls(option)
+            onLog("[Runtime] Resolving live ${option.label} ARM64 release URLs from GitHub...")
+            onProgress(DownloadStageProgress("Resolving ${option.label}", 0.03f, "Querying mirrors...", 0, 1, 0L))
+
+            val urls = (resolveDynamicUrlsFromGitHub(option) + getFallbackUrls(option)).distinct()
             var downloaded = false
+            var resolvedFilename = "${option.folderName}.tar.xz"
             var lastError: Exception? = null
 
             for ((idx, url) in urls.withIndex()) {
                 try {
                     onLog("[Runtime] Downloading ${option.label} ARM64 (Mirror ${idx + 1}/${urls.size})...")
-                    onProgress(DownloadStageProgress("Downloading ${option.label}", 0.05f, tempArchive.name, 0, 1, 0L))
+                    onProgress(DownloadStageProgress("Downloading ${option.label}", 0.06f, "Mirror ${idx + 1}", 0, 1, 0L))
 
-                    val req = Request.Builder().url(url).build()
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", "AetherLauncher-Android")
+                        .build()
+
                     client.newCall(req).execute().use { res ->
                         if (!res.isSuccessful) throw Exception("HTTP ${res.code}")
                         val body = res.body ?: throw Exception("Empty response body")
+                        val finalUrl = res.request.url.toString().lowercase()
+                        resolvedFilename = when {
+                            finalUrl.endsWith(".tar.gz") || finalUrl.endsWith(".tgz") -> "${option.folderName}.tar.gz"
+                            finalUrl.endsWith(".zip") -> "${option.folderName}.zip"
+                            else -> "${option.folderName}.tar.xz"
+                        }
+
                         val totalLen = body.contentLength().coerceAtLeast(1L)
                         var bytesReadTotal = 0L
 
@@ -71,12 +142,16 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
                                     out.write(buf, 0, read)
                                     bytesReadTotal += read
                                     if (bytesReadTotal % (256 * 1024) < 16384) {
-                                        val dlRatio = (bytesReadTotal.toFloat() / totalLen.toFloat()).coerceIn(0f, 1f)
+                                        val dlRatio = if (body.contentLength() > 0) {
+                                            (bytesReadTotal.toFloat() / totalLen.toFloat()).coerceIn(0f, 1f)
+                                        } else {
+                                            ((bytesReadTotal % (45 * 1024 * 1024)).toFloat() / (45 * 1024 * 1024).toFloat()).coerceIn(0.1f, 0.9f)
+                                        }
                                         onProgress(
                                             DownloadStageProgress(
                                                 stageName = "Downloading ${option.label}",
-                                                overallProgress = 0.05f + dlRatio * 0.65f,
-                                                currentFileLabel = "${bytesReadTotal / (1024 * 1024)} MB / ${totalLen / (1024 * 1024)} MB",
+                                                overallProgress = 0.06f + dlRatio * 0.64f,
+                                                currentFileLabel = "${bytesReadTotal / (1024 * 1024)} MB downloaded",
                                                 completedCount = 0,
                                                 totalCount = 1,
                                                 downloadedBytes = bytesReadTotal
@@ -91,7 +166,7 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
                     break
                 } catch (e: Exception) {
                     lastError = e
-                    onLog("[Runtime] Mirror ${idx + 1} failed: ${e.message}")
+                    onLog("[Runtime] Mirror ${idx + 1} failed (${e.message}), trying next...")
                 }
             }
 
@@ -99,12 +174,12 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
                 return@withContext Result.failure(lastError ?: Exception("All runtime download mirrors failed"))
             }
 
-            onLog("[Runtime] Extracting ${option.label} to internal executable storage...")
+            onLog("[Runtime] Extracting ${option.label} ($resolvedFilename) to internal executable storage...")
             onProgress(DownloadStageProgress("Extracting ${option.label}", 0.75f, "Unpacking binaries...", 0, 1, tempArchive.length()))
 
             extractArchiveToRuntimeDir(
                 inputStream = tempArchive.inputStream(),
-                fileName = tempArchive.name,
+                fileName = resolvedFilename,
                 option = option,
                 onLog = onLog
             )
@@ -162,10 +237,17 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
         }
         targetDir.mkdirs()
 
-        val lowerName = fileName.lowercase()
         val buffered = BufferedInputStream(inputStream)
+        buffered.mark(16)
+        val header = ByteArray(6)
+        val readHeader = buffered.read(header)
+        buffered.reset()
 
-        if (lowerName.endsWith(".zip")) {
+        val isZipMagic = readHeader >= 2 && header[0] == 0x50.toByte() && header[1] == 0x4B.toByte()
+        val isGzipMagic = readHeader >= 2 && header[0] == 0x1F.toByte() && header[1] == 0x8B.toByte()
+        val lowerName = fileName.lowercase()
+
+        if (isZipMagic || lowerName.endsWith(".zip")) {
             ZipInputStream(buffered).use { zis ->
                 var entry = zis.nextEntry
                 while (entry != null) {
@@ -182,8 +264,7 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
             }
         } else {
             val decompressed: InputStream = when {
-                lowerName.endsWith(".tar.xz") || lowerName.endsWith(".txz") -> XZCompressorInputStream(buffered)
-                lowerName.endsWith(".tar.gz") || lowerName.endsWith(".tgz") -> GzipCompressorInputStream(buffered)
+                isGzipMagic || lowerName.endsWith(".tar.gz") || lowerName.endsWith(".tgz") -> GzipCompressorInputStream(buffered)
                 else -> XZCompressorInputStream(buffered)
             }
 

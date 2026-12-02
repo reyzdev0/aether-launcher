@@ -131,7 +131,11 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
                     onDownloadRuntime = viewModel::downloadRuntime,
                     onImportRuntime = viewModel::importRuntimeArchive,
                     onScaleChange = viewModel::updateResolutionScale,
-                    onJvmArgsChange = viewModel::updateJvmArgs
+                    onJvmArgsChange = viewModel::updateJvmArgs,
+                    onUpdateControls = viewModel::updateControlsSettings,
+                    onAddCustomButton = viewModel::addCustomControlButton,
+                    onRemoveButton = viewModel::removeControlButton,
+                    onResetControls = viewModel::resetControlsDefault
                 )
             }
         }
@@ -834,7 +838,11 @@ private fun CompactSettingsAndThemeTab(
     onDownloadRuntime: (JavaRuntimeOption) -> Unit,
     onImportRuntime: (Uri, JavaRuntimeOption) -> Unit,
     onScaleChange: (Float) -> Unit,
-    onJvmArgsChange: (String) -> Unit
+    onJvmArgsChange: (String) -> Unit,
+    onUpdateControls: (ControlsSettings) -> Unit,
+    onAddCustomButton: (String, String) -> Unit,
+    onRemoveButton: (String) -> Unit,
+    onResetControls: () -> Unit
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
@@ -1058,6 +1066,200 @@ private fun CompactSettingsAndThemeTab(
                     valueRange = 0.5f..1.0f,
                     modifier = Modifier.height(24.dp)
                 )
+            }
+        }
+
+        // Virtual Mouse, Touch Gestures & Custom Controls Card
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(elevatedColor)
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            var newBtnLabel by remember { mutableStateOf("") }
+            var newBtnKey by remember { mutableStateOf("KEY_F") }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Rounded.SportsEsports, contentDescription = null, tint = primary, modifier = Modifier.size(16.dp))
+                    Text("Virtual Mouse, Touch Gestures & Controls (WASD / A-Z / 1-9 / Symbols)", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                OutlinedButton(onClick = onResetControls, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp), modifier = Modifier.height(24.dp)) {
+                    Text("Reset Layout", fontSize = 9.sp, color = TextPrimary)
+                }
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.25f))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Virtual Mouse", color = TextPrimary, fontSize = 10.sp)
+                    Switch(
+                        checked = state.controls.virtualMouseEnabled,
+                        onCheckedChange = { onUpdateControls(state.controls.copy(virtualMouseEnabled = it)) },
+                        modifier = Modifier.height(22.dp)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.25f))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Virtual Buttons", color = TextPrimary, fontSize = 10.sp)
+                    Switch(
+                        checked = state.controls.virtualControlsEnabled,
+                        onCheckedChange = { onUpdateControls(state.controls.copy(virtualControlsEnabled = it)) },
+                        modifier = Modifier.height(22.dp)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.25f))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Touch Gestures", color = TextPrimary, fontSize = 10.sp)
+                    Switch(
+                        checked = state.controls.touchGesturesEnabled,
+                        onCheckedChange = { onUpdateControls(state.controls.copy(touchGesturesEnabled = it)) },
+                        modifier = Modifier.height(22.dp)
+                    )
+                }
+            }
+
+            // Mouse Cursor Style Selector
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Cursor Style:", color = TextSecondary, fontSize = 10.sp)
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    MouseCursorStyle.entries.forEach { style ->
+                        val selected = state.controls.mouseCursorStyle == style
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (selected) primary.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.25f))
+                                .border(1.dp, if (selected) primary else Color.Transparent, RoundedCornerShape(6.dp))
+                                .clickable { onUpdateControls(state.controls.copy(mouseCursorStyle = style)) }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(style.label, color = if (selected) primary else TextPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            // Sensitivity, Button Opacity & Scale Sliders
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Mouse Sens: ${String.format("%.1fx", state.controls.mouseSensitivity)}", color = TextSecondary, fontSize = 9.sp)
+                    Slider(
+                        value = state.controls.mouseSensitivity,
+                        onValueChange = { onUpdateControls(state.controls.copy(mouseSensitivity = it)) },
+                        valueRange = 0.3f..3.0f,
+                        modifier = Modifier.height(22.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Btn Opacity: ${(state.controls.buttonOpacity * 100).toInt()}%", color = TextSecondary, fontSize = 9.sp)
+                    Slider(
+                        value = state.controls.buttonOpacity,
+                        onValueChange = { onUpdateControls(state.controls.copy(buttonOpacity = it)) },
+                        valueRange = 0.2f..1.0f,
+                        modifier = Modifier.height(22.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Btn Scale: ${(state.controls.buttonScale * 100).toInt()}%", color = TextSecondary, fontSize = 9.sp)
+                    Slider(
+                        value = state.controls.buttonScale,
+                        onValueChange = { onUpdateControls(state.controls.copy(buttonScale = it)) },
+                        valueRange = 0.6f..1.5f,
+                        modifier = Modifier.height(22.dp)
+                    )
+                }
+            }
+
+            // Add Custom Key Button (A-Z, 0-9, Symbols)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = newBtnLabel,
+                    onValueChange = { newBtnLabel = it },
+                    label = { Text("Label (e.g. F, /, @)", fontSize = 9.sp) },
+                    singleLine = true,
+                    textStyle = LocalTextStyle.current.copy(fontSize = 10.sp),
+                    modifier = Modifier.width(120.dp)
+                )
+                OutlinedTextField(
+                    value = newBtnKey,
+                    onValueChange = { newBtnKey = it },
+                    label = { Text("KeyCode (e.g. KEY_F, KEY_SLASH)", fontSize = 9.sp) },
+                    singleLine = true,
+                    textStyle = LocalTextStyle.current.copy(fontSize = 10.sp),
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    onClick = {
+                        onAddCustomButton(newBtnLabel, newBtnKey)
+                        newBtnLabel = ""
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = secondary, contentColor = Color.Black),
+                    shape = RoundedCornerShape(7.dp),
+                    modifier = Modifier.height(36.dp)
+                ) {
+                    Text("+ Add Key", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            // Active Mapped Buttons Chips (tap X to remove)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                state.controls.buttons.forEach { b ->
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(Color.Black.copy(alpha = 0.35f))
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("${b.label}(${b.keyCode.removePrefix("KEY_")})", color = TextPrimary, fontSize = 9.sp)
+                        Text(
+                            "×",
+                            color = Color(0xFFF87171),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable { onRemoveButton(b.id) }
+                        )
+                    }
+                }
             }
         }
 

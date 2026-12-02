@@ -1,0 +1,705 @@
+package com.aether.launcher.game
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.WindowManager
+import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.aether.launcher.core.AetherPaths
+import com.aether.launcher.core.PrefsManager
+import com.aether.launcher.core.RuntimeBridge
+import com.aether.launcher.model.*
+import com.aether.launcher.ui.theme.AetherLauncherTheme
+import com.aether.launcher.ui.theme.TextPrimary
+import com.aether.launcher.ui.theme.TextSecondary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.BufferedReader
+import java.io.File
+import java.io.InputStreamReader
+import kotlin.math.roundToInt
+
+class GameActivity : ComponentActivity() {
+    private var gameProcess: Process? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        val paths = AetherPaths(applicationContext)
+        val prefs = PrefsManager(applicationContext)
+        val saved = prefs.loadAll()
+
+        setContent {
+            AetherLauncherTheme(preset = saved.themePreset) {
+                GameRuntimeScreen(
+                    paths = paths,
+                    prefs = prefs,
+                    initialConfig = saved.config,
+                    initialControls = saved.controls,
+                    profile = saved.currentProfile,
+                    onProcessStarted = { proc -> gameProcess = proc },
+                    onExitGame = {
+                        try {
+                            gameProcess?.destroy()
+                        } catch (_: Exception) {
+                        }
+                        finish()
+                    }
+                )
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        try {
+            gameProcess?.destroyForcibly()
+        } catch (_: Exception) {
+        }
+        super.onDestroy()
+    }
+}
+
+@Composable
+private fun GameRuntimeScreen(
+    paths: AetherPaths,
+    prefs: PrefsManager,
+    initialConfig: LaunchConfig,
+    initialControls: ControlsSettings,
+    profile: PlayerProfile,
+    onProcessStarted: (Process) -> Unit,
+    onExitGame: () -> Unit
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+
+    var controls by remember { mutableStateOf(initialControls) }
+    var screenSize by remember { mutableStateOf(IntSize(1280, 720)) }
+    var cursorPos by remember { mutableStateOf(Offset(640f, 360f)) }
+    var mouseActive by remember { mutableStateOf(initialControls.virtualMouseEnabled) }
+    var controlsVisible by remember { mutableStateOf(initialControls.virtualControlsEnabled) }
+    var showFullKeyboard by remember { mutableStateOf(false) }
+    var showQuickSettings by remember { mutableStateOf(false) }
+    var showConsoleOverlay by remember { mutableStateOf(true) }
+    var editLayoutMode by remember { mutableStateOf(false) }
+    val toggledKeys = remember { mutableStateMapOf<String, Boolean>() }
+    val pressedKeys = remember { mutableStateMapOf<String, Boolean>() }
+    val gameLogs = remember { mutableStateListOf<String>() }
+    var surfaceReady by remember { mutableStateOf(false) }
+    var processExitCode by remember { mutableStateOf<Int?>(null) }
+
+    fun pushLog(msg: String) {
+        if (gameLogs.size > 120) gameLogs.removeAt(0)
+        gameLogs.add(msg)
+    }
+
+    fun dispatchKeyInput(keyCode: String, isDown: Boolean) {
+        when (keyCode) {
+            "TOGGLE_MOUSE" -> {
+                if (isDown) {
+                    mouseActive = !mouseActive
+                    pushLog("[Input] Virtual Mouse: ${if (mouseActive) "ON" else "OFF"}")
+                }
+            }
+            "TOGGLE_KEYBOARD" -> {
+                if (isDown) {
+                    showFullKeyboard = !showFullKeyboard
+                }
+            }
+            else -> {
+                pressedKeys[keyCode] = isDown
+                if (isDown) {
+                    pushLog("[Key] $keyCode DOWN @ (${cursorPos.x.toInt()}, ${cursorPos.y.toInt()})")
+                }
+            }
+        }
+    }
+
+    // Boot JVM Process once SurfaceView is ready
+    LaunchedEffect(surfaceReady) {
+        if (!surfaceReady) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            try {
+                val spec = RuntimeBridge.buildEnvironment(paths, initialConfig, profile)
+                val runtimeDir = paths.getRuntimeDir(initialConfig.javaRuntime)
+                val javaBin = File(runtimeDir, "bin/java")
+
+                pushLog("=== AETHER IN-GAME RUNTIME (${initialConfig.selectedVersion}) ===")
+                pushLog("[Renderer] ${initialConfig.renderer.fullName} (${initialConfig.renderer.soName})")
+                pushLog("[Runtime] ${javaBin.absolutePath}")
+
+                if (!javaBin.exists()) {
+                    pushLog("[Error] bin/java not found in ${runtimeDir.absolutePath}")
+                    return@withContext
+                }
+
+                javaBin.setExecutable(true, false)
+                val fullCmd = listOf(javaBin.absolutePath) + spec.jvmCommand
+                val pb = ProcessBuilder(fullCmd)
+                pb.directory(paths.minecraftDir)
+                pb.redirectErrorStream(true)
+                val env = pb.environment()
+                spec.envVars.forEach { (k, v) -> env[k] = v }
+
+                pushLog("[JVM] Starting Minecraft main class: ${spec.mainClass}...")
+                val proc = pb.start()
+                onProcessStarted(proc)
+
+                val reader = BufferedReader(InputStreamReader(proc.inputStream))
+                var line: String?
+                while (isActive && reader.readLine().also { line = it } != null) {
+                    val l = line ?: continue
+                    withContext(Dispatchers.Main) {
+                        pushLog(l)
+                    }
+                }
+                val code = proc.waitFor()
+                withContext(Dispatchers.Main) {
+                    processExitCode = code
+                    pushLog("[JVM] Game process exited with code $code")
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    pushLog("[JVM Error] ${e.message}")
+                }
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(androidx.compose.ui.graphics.Color.Black)
+            .onSizeChanged {
+                screenSize = it
+                if (cursorPos == Offset(640f, 360f)) {
+                    cursorPos = Offset(it.width / 2f, it.height / 2f)
+                }
+            }
+    ) {
+        // 1. Native SurfaceView Layer (OpenGL ES / LTW / GL4ES / Zink Target)
+        AndroidView(
+            factory = { ctx ->
+                SurfaceView(ctx).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                    setBackgroundColor(Color.TRANSPARENT)
+                    holder.addCallback(object : SurfaceHolder.Callback {
+                        override fun surfaceCreated(holder: SurfaceHolder) {
+                            surfaceReady = true
+                            pushLog("[Surface] Native SurfaceView created (${width}x${height})")
+                        }
+                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                            pushLog("[Surface] Resized to ${width}x${height}")
+                        }
+                        override fun surfaceDestroyed(holder: SurfaceHolder) {
+                            surfaceReady = false
+                        }
+                    })
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // 2. Touch Gesture & Virtual Mouse Trackpad Layer
+        if (controls.touchGesturesEnabled && !editLayoutMode) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(controls.mouseSensitivity, mouseActive) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            val dx = dragAmount.x * controls.mouseSensitivity
+                            val dy = dragAmount.y * controls.mouseSensitivity
+                            cursorPos = Offset(
+                                x = (cursorPos.x + dx).coerceIn(0f, screenSize.width.toFloat()),
+                                y = (cursorPos.y + dy).coerceIn(0f, screenSize.height.toFloat())
+                            )
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onTap = { tapOffset ->
+                                if (mouseActive) {
+                                    cursorPos = tapOffset
+                                }
+                                dispatchKeyInput("MOUSE_LEFT", true)
+                                dispatchKeyInput("MOUSE_LEFT", false)
+                            },
+                            onDoubleTap = {
+                                dispatchKeyInput("MOUSE_RIGHT", true)
+                                dispatchKeyInput("MOUSE_RIGHT", false)
+                            },
+                            onLongPress = {
+                                dispatchKeyInput("MOUSE_RIGHT", true)
+                                dispatchKeyInput("MOUSE_RIGHT", false)
+                            }
+                        )
+                    }
+            )
+        }
+
+        // 3. Live JVM / Surface Output Console Overlay (Toggleable)
+        if (showConsoleOverlay) {
+            val listState = rememberLazyListState()
+            LaunchedEffect(gameLogs.size) {
+                if (gameLogs.isNotEmpty()) {
+                    listState.animateScrollToItem(gameLogs.size - 1)
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .fillMaxWidth(0.62f)
+                    .fillMaxHeight(0.55f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(androidx.compose.ui.graphics.Color(0xCC0A0E17))
+                    .border(1.dp, primary.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                    .padding(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "MINECRAFT ${initialConfig.selectedVersion} • ${initialConfig.renderer.shortName} OUTPUT",
+                        color = primary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Hide Console",
+                            color = TextSecondary,
+                            fontSize = 10.sp,
+                            modifier = Modifier.clickable { showConsoleOverlay = false }
+                        )
+                        Text(
+                            "Exit",
+                            color = androidx.compose.ui.graphics.Color(0xFFF87171),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable { onExitGame() }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                LazyColumn(state = listState, modifier = Modifier.weight(1f)) {
+                    items(gameLogs) { log ->
+                        Text(
+                            text = log,
+                            color = TextPrimary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.sp,
+                            lineHeight = 12.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4. Virtual Control Buttons Overlay (WASD, 1-9, Actions, Custom Draggable)
+        if (controlsVisible) {
+            controls.buttons.forEach { btn ->
+                val isToggled = toggledKeys[btn.id] == true
+                val isPressed = pressedKeys[btn.keyCode] == true || isToggled
+                val scaledSizeDp = (btn.sizeDp * controls.buttonScale).dp
+                val posX = (btn.xFraction * screenSize.width).roundToInt()
+                val posY = (btn.yFraction * screenSize.height).roundToInt()
+
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(posX, posY) }
+                        .size(scaledSizeDp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (isPressed) primary.copy(alpha = (controls.buttonOpacity + 0.22f).coerceAtMost(0.95f))
+                            else androidx.compose.ui.graphics.Color.Black.copy(alpha = controls.buttonOpacity * 0.65f)
+                        )
+                        .border(
+                            width = if (editLayoutMode) 1.5.dp else 1.dp,
+                            color = if (editLayoutMode) secondary else if (isPressed) primary else androidx.compose.ui.graphics.Color.White.copy(alpha = 0.25f),
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                        .then(
+                            if (editLayoutMode) {
+                                Modifier.pointerInput(btn.id) {
+                                    detectDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        if (screenSize.width > 0 && screenSize.height > 0) {
+                                            val updatedList = controls.buttons.map { item ->
+                                                if (item.id == btn.id) {
+                                                    item.copy(
+                                                        xFraction = (item.xFraction + dragAmount.x / screenSize.width).coerceIn(0f, 0.94f),
+                                                        yFraction = (item.yFraction + dragAmount.y / screenSize.height).coerceIn(0f, 0.90f)
+                                                    )
+                                                } else item
+                                            }
+                                            controls = controls.copy(buttons = updatedList)
+                                            prefs.saveControls(controls)
+                                        }
+                                    }
+                                }
+                            } else {
+                                Modifier.pointerInput(btn.id) {
+                                    detectTapGestures(
+                                        onPress = {
+                                            if (btn.isToggle) {
+                                                val nextState = !(toggledKeys[btn.id] ?: false)
+                                                toggledKeys[btn.id] = nextState
+                                                dispatchKeyInput(btn.keyCode, nextState)
+                                            } else {
+                                                dispatchKeyInput(btn.keyCode, true)
+                                                tryAwaitRelease()
+                                                dispatchKeyInput(btn.keyCode, false)
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = btn.label,
+                        color = if (isPressed) androidx.compose.ui.graphics.Color.Black else TextPrimary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+        }
+
+        // 5. Top-Center Floating Quick Menu Pill
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 6.dp)
+                .clip(CircleShape)
+                .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.65f))
+                .border(1.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.15f), CircleShape)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Rounded.Mouse,
+                contentDescription = "Mouse",
+                tint = if (mouseActive) primary else TextSecondary,
+                modifier = Modifier.size(15.dp).clickable { mouseActive = !mouseActive }
+            )
+            Icon(
+                Icons.Rounded.SportsEsports,
+                contentDescription = "Controls",
+                tint = if (controlsVisible) secondary else TextSecondary,
+                modifier = Modifier.size(15.dp).clickable { controlsVisible = !controlsVisible }
+            )
+            Icon(
+                Icons.Rounded.Keyboard,
+                contentDescription = "A-Z Keyboard",
+                tint = if (showFullKeyboard) primary else TextSecondary,
+                modifier = Modifier.size(15.dp).clickable { showFullKeyboard = !showFullKeyboard }
+            )
+            Icon(
+                Icons.Rounded.Terminal,
+                contentDescription = "Console",
+                tint = if (showConsoleOverlay) primary else TextSecondary,
+                modifier = Modifier.size(15.dp).clickable { showConsoleOverlay = !showConsoleOverlay }
+            )
+            Icon(
+                Icons.Rounded.Tune,
+                contentDescription = "Control Settings",
+                tint = TextPrimary,
+                modifier = Modifier.size(15.dp).clickable { showQuickSettings = !showQuickSettings }
+            )
+            Icon(
+                Icons.Rounded.Logout,
+                contentDescription = "Exit",
+                tint = androidx.compose.ui.graphics.Color(0xFFF87171),
+                modifier = Modifier.size(15.dp).clickable { onExitGame() }
+            )
+        }
+
+        // 6. Full A-Z, 0-9 & Symbols Virtual Keyboard Overlay
+        if (showFullKeyboard) {
+            FullSymbolKeyboardOverlay(
+                primary = primary,
+                onKeyPress = { keyLabel, code ->
+                    dispatchKeyInput(code, true)
+                    dispatchKeyInput(code, false)
+                },
+                onClose = { showFullKeyboard = false },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
+
+        // 7. In-Game Quick Control & Mouse Customizer Drawer
+        if (showQuickSettings) {
+            InGameControlSettingsDialog(
+                controls = controls,
+                editLayoutMode = editLayoutMode,
+                onToggleEditLayout = { editLayoutMode = !editLayoutMode },
+                onUpdateControls = { updated ->
+                    controls = updated
+                    mouseActive = updated.virtualMouseEnabled
+                    controlsVisible = updated.virtualControlsEnabled
+                    prefs.saveControls(updated)
+                },
+                onResetDefault = {
+                    val reset = ControlsSettings()
+                    controls = reset
+                    prefs.saveControls(reset)
+                },
+                onDismiss = {
+                    editLayoutMode = false
+                    showQuickSettings = false
+                }
+            )
+        }
+
+        // 8. Custom Virtual Mouse Pointer Layer (4 Selectable Pointer Styles)
+        if (mouseActive) {
+            VirtualMouseCursorOverlay(
+                position = cursorPos,
+                style = controls.mouseCursorStyle,
+                primaryColor = primary,
+                accentColor = secondary
+            )
+        }
+    }
+}
+
+@Composable
+private fun VirtualMouseCursorOverlay(
+    position: Offset,
+    style: MouseCursorStyle,
+    primaryColor: androidx.compose.ui.graphics.Color,
+    accentColor: androidx.compose.ui.graphics.Color
+) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val x = position.x
+        val y = position.y
+
+        when (style) {
+            MouseCursorStyle.CLASSIC_ARROW -> {
+                val arrow = Path().apply {
+                    moveTo(x, y)
+                    lineTo(x, y + 34f)
+                    lineTo(x + 9f, y + 26f)
+                    lineTo(x + 16f, y + 39f)
+                    lineTo(x + 21f, y + 36f)
+                    lineTo(x + 14f, y + 23f)
+                    lineTo(x + 25f, y + 23f)
+                    close()
+                }
+                drawPath(arrow, color = androidx.compose.ui.graphics.Color.White)
+                drawPath(arrow, color = primaryColor, style = Stroke(width = 2.5f))
+            }
+            MouseCursorStyle.CROSSHAIR -> {
+                drawLine(primaryColor, Offset(x - 16f, y), Offset(x + 16f, y), strokeWidth = 3f)
+                drawLine(primaryColor, Offset(x, y - 16f), Offset(x, y + 16f), strokeWidth = 3f)
+                drawCircle(androidx.compose.ui.graphics.Color.White, radius = 3f, center = Offset(x, y))
+            }
+            MouseCursorStyle.NEON_DOT -> {
+                drawCircle(primaryColor.copy(alpha = 0.35f), radius = 16f, center = Offset(x, y))
+                drawCircle(primaryColor, radius = 12f, center = Offset(x, y), style = Stroke(width = 3f))
+                drawCircle(accentColor, radius = 4f, center = Offset(x, y))
+            }
+            MouseCursorStyle.DIAMOND_SWORD -> {
+                val diamond = Path().apply {
+                    moveTo(x, y)
+                    lineTo(x + 24f, y + 12f)
+                    lineTo(x + 14f, y + 16f)
+                    lineTo(x + 10f, y + 26f)
+                    close()
+                }
+                drawPath(diamond, color = accentColor)
+                drawPath(diamond, color = androidx.compose.ui.graphics.Color.White, style = Stroke(width = 2f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullSymbolKeyboardOverlay(
+    primary: androidx.compose.ui.graphics.Color,
+    onKeyPress: (String, String) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val rows = listOf(
+        listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "~", "/"),
+        listOf("Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "[", "]", "\\"),
+        listOf("A", "S", "D", "F", "G", "H", "J", "K", "L", ";", "'", "ENTER"),
+        listOf("Z", "X", "C", "V", "B", "N", "M", ",", ".", "?", "!", "@", "#", "_"),
+        listOf("F1", "F2", "F3", "F5", "F11", "TAB", "SPACE", "BACKSPACE", "ESC")
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(androidx.compose.ui.graphics.Color(0xE60B0F19))
+            .border(1.dp, primary.copy(alpha = 0.35f), RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("FULL VIRTUAL KEYBOARD (A-Z • 0-9 • SYMBOLS • F-KEYS)", color = primary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text("CLOSE [X]", color = androidx.compose.ui.graphics.Color(0xFFF87171), fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onClose() })
+        }
+
+        rows.forEach { rowKeys ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                rowKeys.forEach { k ->
+                    Box(
+                        modifier = Modifier
+                            .height(30.dp)
+                            .widthIn(min = if (k.length > 2) 56.dp else 32.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.08f))
+                            .border(1.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
+                            .clickable { onKeyPress(k, "KEY_$k") }
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(k, color = TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InGameControlSettingsDialog(
+    controls: ControlsSettings,
+    editLayoutMode: Boolean,
+    onToggleEditLayout: () -> Unit,
+    onUpdateControls: (ControlsSettings) -> Unit,
+    onResetDefault: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Text("In-Game Controls & Mouse Settings", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(
+                        onClick = onToggleEditLayout,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (editLayoutMode) secondary else primary,
+                            contentColor = androidx.compose.ui.graphics.Color.Black
+                        ),
+                        modifier = Modifier.weight(1f).height(32.dp)
+                    ) {
+                        Text(if (editLayoutMode) "Done Dragging" else "Drag Button Positions", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(onClick = onResetDefault, modifier = Modifier.height(32.dp)) {
+                        Text("Reset", fontSize = 10.sp)
+                    }
+                }
+
+                Text("Mouse Cursor Style:", color = TextSecondary, fontSize = 10.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    MouseCursorStyle.entries.forEach { style ->
+                        val sel = controls.mouseCursorStyle == style
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (sel) primary.copy(alpha = 0.25f) else androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.3f))
+                                .border(1.dp, if (sel) primary else androidx.compose.ui.graphics.Color.Transparent, RoundedCornerShape(6.dp))
+                                .clickable { onUpdateControls(controls.copy(mouseCursorStyle = style)) }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(style.label, color = if (sel) primary else TextPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                Text("Mouse Sensitivity: ${String.format("%.1fx", controls.mouseSensitivity)}", color = TextSecondary, fontSize = 10.sp)
+                Slider(
+                    value = controls.mouseSensitivity,
+                    onValueChange = { onUpdateControls(controls.copy(mouseSensitivity = it)) },
+                    valueRange = 0.3f..3.0f,
+                    modifier = Modifier.height(22.dp)
+                )
+
+                Text("Button Size Scale: ${(controls.buttonScale * 100).toInt()}%", color = TextSecondary, fontSize = 10.sp)
+                Slider(
+                    value = controls.buttonScale,
+                    onValueChange = { onUpdateControls(controls.copy(buttonScale = it)) },
+                    valueRange = 0.6f..1.5f,
+                    modifier = Modifier.height(22.dp)
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss, modifier = Modifier.height(32.dp)) {
+                Text("Save & Close", fontSize = 11.sp)
+            }
+        }
+    )
+}

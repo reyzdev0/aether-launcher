@@ -12,6 +12,7 @@ class PrefsManager(context: Context) {
         val themePreset: LauncherThemePreset,
         val glassOpacity: Float,
         val config: LaunchConfig,
+        val controls: ControlsSettings,
         val profiles: List<PlayerProfile>,
         val currentProfile: PlayerProfile,
         val lastSeenVersionCode: Int
@@ -41,7 +42,6 @@ class PrefsManager(context: Context) {
         val profiles = loadProfiles()
         val activeUser = prefs.getString("active_username", null)
         val currentProfile = profiles.find { it.username == activeUser } ?: profiles.first()
-
         val lastSeenVersionCode = prefs.getInt("last_seen_version_code", 0)
 
         return SavedPreferences(
@@ -55,6 +55,7 @@ class PrefsManager(context: Context) {
                 resolutionScale = resScale,
                 jvmArgs = jvmArgs
             ),
+            controls = loadControls(),
             profiles = profiles,
             currentProfile = currentProfile,
             lastSeenVersionCode = lastSeenVersionCode
@@ -78,6 +79,80 @@ class PrefsManager(context: Context) {
             .putFloat("res_scale", config.resolutionScale)
             .putString("jvm_args", config.jvmArgs)
             .apply()
+    }
+
+    fun saveControls(controls: ControlsSettings) {
+        val arr = JSONArray()
+        controls.buttons.forEach { btn ->
+            val obj = JSONObject()
+            obj.put("id", btn.id)
+            obj.put("label", btn.label)
+            obj.put("keyCode", btn.keyCode)
+            obj.put("x", btn.xFraction.toDouble())
+            obj.put("y", btn.yFraction.toDouble())
+            obj.put("size", btn.sizeDp.toDouble())
+            obj.put("toggle", btn.isToggle)
+            arr.put(obj)
+        }
+        prefs.edit()
+            .putBoolean("ctrl_mouse_enabled", controls.virtualMouseEnabled)
+            .putBoolean("ctrl_buttons_enabled", controls.virtualControlsEnabled)
+            .putBoolean("ctrl_gestures_enabled", controls.touchGesturesEnabled)
+            .putString("ctrl_cursor_style", controls.mouseCursorStyle.name)
+            .putFloat("ctrl_mouse_sens", controls.mouseSensitivity)
+            .putFloat("ctrl_btn_opacity", controls.buttonOpacity)
+            .putFloat("ctrl_btn_scale", controls.buttonScale)
+            .putString("ctrl_buttons_json", arr.toString())
+            .apply()
+    }
+
+    private fun loadControls(): ControlsSettings {
+        val mouseEnabled = prefs.getBoolean("ctrl_mouse_enabled", true)
+        val buttonsEnabled = prefs.getBoolean("ctrl_buttons_enabled", true)
+        val gesturesEnabled = prefs.getBoolean("ctrl_gestures_enabled", true)
+        val cursorName = prefs.getString("ctrl_cursor_style", MouseCursorStyle.CLASSIC_ARROW.name)
+        val cursorStyle = MouseCursorStyle.entries.find { it.name == cursorName } ?: MouseCursorStyle.CLASSIC_ARROW
+        val mouseSens = prefs.getFloat("ctrl_mouse_sens", 1.2f)
+        val btnOpacity = prefs.getFloat("ctrl_btn_opacity", 0.72f)
+        val btnScale = prefs.getFloat("ctrl_btn_scale", 1.0f)
+
+        val rawJson = prefs.getString("ctrl_buttons_json", null)
+        val buttons = if (!rawJson.isNullOrBlank()) {
+            try {
+                val arr = JSONArray(rawJson)
+                val list = mutableListOf<VirtualControlButton>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    list.add(
+                        VirtualControlButton(
+                            id = o.getString("id"),
+                            label = o.getString("label"),
+                            keyCode = o.getString("keyCode"),
+                            xFraction = o.getDouble("x").toFloat(),
+                            yFraction = o.getDouble("y").toFloat(),
+                            sizeDp = o.optDouble("size", 46.0).toFloat(),
+                            isToggle = o.optBoolean("toggle", false)
+                        )
+                    )
+                }
+                list.ifEmpty { defaultControlButtons() }
+            } catch (_: Exception) {
+                defaultControlButtons()
+            }
+        } else {
+            defaultControlButtons()
+        }
+
+        return ControlsSettings(
+            virtualMouseEnabled = mouseEnabled,
+            virtualControlsEnabled = buttonsEnabled,
+            touchGesturesEnabled = gesturesEnabled,
+            mouseCursorStyle = cursorStyle,
+            mouseSensitivity = mouseSens,
+            buttonOpacity = btnOpacity,
+            buttonScale = btnScale,
+            buttons = buttons
+        )
     }
 
     fun saveProfiles(profiles: List<PlayerProfile>, current: PlayerProfile) {
