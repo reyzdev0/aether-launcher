@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.AetherLauncher" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowFullscreen">true</item>
-        <item name="android:windowBackground">#0A0406</item>
+        <item name="android:windowBackground">#090D16</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 </resources>
