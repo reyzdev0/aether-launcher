@@ -228,20 +228,10 @@ private fun GameRuntimeScreen(
                         }
                     }
 
-                    val mojoExecFile = File(nativeMgr.nativeDir, "libmojoexec.so")
-                    val isMojoGlfw = bundle.glfwShimSo.exists() && try {
-                        String(bundle.glfwShimSo.readBytes(), Charsets.ISO_8859_1).contains("libmojoexec.so")
-                    } catch (_: Exception) { false }
-
-                    if (isMojoGlfw && !mojoExecFile.exists()) {
-                        pushLog("[ERROR] libglfw.so kamu berasal dari MojoLauncher dan WAJIB didampingi libmojoexec.so!")
-                        pushLog("[FIX] Ambil libmojoexec.so dari APK MojoLauncher (lib/arm64-v8a/) lalu Import atau taruh di jniLibs!")
-                    } else {
-                        AetherNativeBridge.nativeLoadRendererAndGlfw(
-                            rendererPath = bundle.rendererSo.absolutePath,
-                            glfwShimPath = bundle.glfwShimSo.absolutePath
-                        )
-                    }
+                    AetherNativeBridge.nativeLoadRendererAndGlfw(
+                        rendererPath = bundle.rendererSo.absolutePath,
+                        glfwShimPath = bundle.glfwShimSo.absolutePath
+                    )
                 }
 
                 if (!AetherNativeBridge.isNativeLoaded) {

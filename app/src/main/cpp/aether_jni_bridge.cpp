@@ -142,6 +142,22 @@ static void startStdioRedirect() {
     }
 }
 
+// Weak fallback symbols for MojoLauncher's libglfw.so (used if libmojoexec.so is not present)
+extern "C" __attribute__((weak, visibility("default"))) int mojoexec_renderspec = 1;
+
+extern "C" __attribute__((weak, visibility("default"))) void* mojoexec_acq_egl_handle() {
+    const char* rendererSo = getenv("AETHER_RENDERER_SO");
+    if (rendererSo && strlen(rendererSo) > 0) {
+        void* h = dlopen(rendererSo, RTLD_LAZY | RTLD_GLOBAL);
+        if (h) return h;
+    }
+    return dlopen("libEGL.so", RTLD_LAZY | RTLD_GLOBAL);
+}
+
+extern "C" __attribute__((weak, visibility("default"))) void* mojoexec_acq_vulkan_handle() {
+    return dlopen("libvulkan.so", RTLD_LAZY | RTLD_GLOBAL);
+}
+
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     g_jvm = vm;
     return JNI_VERSION_1_6;
@@ -262,6 +278,7 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeLoadRendererAndGlfw(
         sendLogToKotlin("[NativeJNI] Calling dlopen on Renderer...");
         void* rendererHandle = dlopen(rendererPath, RTLD_NOW | RTLD_GLOBAL);
         if (rendererHandle) {
+            setenv("AETHER_RENDERER_SO", rendererPath, 1);
             char buf[256];
             snprintf(buf, sizeof(buf), "[NativeJNI] Loaded Renderer: %s", rendererPath);
             sendLogToKotlin(buf);

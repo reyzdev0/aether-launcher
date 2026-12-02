@@ -46,7 +46,7 @@ object GLFW {
     @JvmStatic
     external fun nativeNotifyGamepadConnected(index: Int)
 
-    // Callbacks invoked from native libglfw.so
+    // 8 Exact Static Callbacks invoked by MojoLauncher's libglfw.so during GLFW_initialize:
     @JvmStatic
     fun receiveGrabState(grabbed: Boolean) {
         isGrabbed = grabbed
@@ -68,12 +68,22 @@ object GLFW {
     }
 
     @JvmStatic
+    fun getClipboardString(): String {
+        return clipboardText
+    }
+
+    @JvmStatic
     fun setClipboardString(text: String?) {
         clipboardText = text ?: ""
     }
 
     @JvmStatic
-    fun getClipboardString(): String {
-        return clipboardText
+    fun enableDirectGamepad(buttonBuffer: ByteBuffer?, axisBuffer: ByteBuffer?) {
+        // Direct gamepad buffer binding (optional)
+    }
+
+    @JvmStatic
+    fun receiveInit() {
+        // Called by libglfw.so when GLFW_initialize succeeds
     }
 }
