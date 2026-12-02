@@ -287,7 +287,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun importNativeSoBundle(uri: Uri) {
         if (_uiState.value.isBusy) return
         val context = getApplication<Application>().applicationContext
-        var fileName = "native_bundle.zip"
+        var fileName = "native_bundle.apk"
         context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
             val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
             if (nameIndex >= 0 && cursor.moveToFirst()) {
@@ -295,19 +295,37 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }
         }
         activeJob = viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, statusText = "Importing Native .so Libraries...") }
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    progress = 0.45f,
+                    statusText = "Extracting .so from $fileName..."
+                )
+            }
             val mgr = com.aether.launcher.core.NativeRendererManager(paths)
             val res = mgr.importNativeBundleFromUri(context, uri, fileName) { msg ->
                 appendLog(msg)
             }
             res.fold(
                 onSuccess = { count ->
-                    appendLog("[Done] Imported $count ARM64 native .so file(s) into ${mgr.nativeDir.absolutePath}")
-                    _uiState.update { it.copy(isBusy = false, statusText = "Native .so Ready ($count libs)") }
+                    val statusMsg = if (count > 0) {
+                        "Native .so Ready ($count libs extracted!)"
+                    } else {
+                        "No matching .so found in $fileName"
+                    }
+                    appendLog("[Done] $statusMsg -> ${mgr.nativeDir.absolutePath}")
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            progress = 0f,
+                            statusText = statusMsg,
+                            activeTab = if (count > 0) 0 else it.activeTab
+                        )
+                    }
                 },
                 onFailure = { e ->
                     appendLog("[Error] Native .so import failed: ${e.message}")
-                    _uiState.update { it.copy(isBusy = false, statusText = "Import Failed") }
+                    _uiState.update { it.copy(isBusy = false, progress = 0f, statusText = "Import Failed: ${e.message}") }
                 }
             )
         }

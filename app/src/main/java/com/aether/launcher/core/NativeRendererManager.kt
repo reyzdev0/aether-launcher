@@ -2,6 +2,7 @@ package com.aether.launcher.core
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import com.aether.launcher.model.RendererBackend
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -11,6 +12,7 @@ import org.json.JSONArray
 import java.io.File
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 
 class NativeRendererManager(private val paths: AetherPaths) {
@@ -28,6 +30,11 @@ class NativeRendererManager(private val paths: AetherPaths) {
         val glfwShimSo: File
     )
 
+    private fun preferredAbis(): List<String> {
+        val supported = Build.SUPPORTED_ABIS?.toList().orEmpty()
+        return if (supported.isNotEmpty()) supported else listOf("arm64-v8a", "armeabi-v7a")
+    }
+
     suspend fun ensureNativeLibrariesReady(
         renderer: RendererBackend,
         onLog: (String) -> Unit
@@ -39,22 +46,12 @@ class NativeRendererManager(private val paths: AetherPaths) {
         val needGlfw = !targetGlfwSo.exists() || targetGlfwSo.length() < 1024L
 
         if (needRenderer || needGlfw) {
-            onLog("[NativeLibs] Extracting ARM64 native libraries (${renderer.soName} + libglfw.so) from open-source launcher releases...")
+            onLog("[NativeLibs] Searching native libraries (${renderer.soName} + libglfw.so) from open-source launcher releases...")
             extractNativeLibsFromGithubApkReleases(onLog)
         }
 
-        // If liblwjgl_glfw.so was extracted instead of libglfw.so, alias/copy it so both names exist
-        val lwjglGlfwAlt = File(nativeDir, "liblwjgl_glfw.so")
-        if (!targetGlfwSo.exists() && lwjglGlfwAlt.exists()) {
-            lwjglGlfwAlt.copyTo(targetGlfwSo, overwrite = true)
-        }
-
-        nativeDir.listFiles()?.forEach { f ->
-            if (f.name.endsWith(".so")) {
-                f.setExecutable(true, false)
-                f.setReadable(true, false)
-            }
-        }
+        ensureGlfwAliases()
+        markAllExecutable()
 
         NativeBundleStatus(rendererSo = targetRendererSo, glfwShimSo = targetGlfwSo)
     }
@@ -65,40 +62,119 @@ class NativeRendererManager(private val paths: AetherPaths) {
         fileName: String,
         onLog: (String) -> Unit
     ): Result<Int> = withContext(Dispatchers.IO) {
+        val tempCopy = File(context.cacheDir, "import_native_temp.bin")
         try {
             val stream = context.contentResolver.openInputStream(uri)
-                ?: return@withContext Result.failure(Exception("Cannot open selected file"))
+                ?: return@withContext Result.failure(Exception("Tidak dapat membuka file yang dipilih"))
             val lower = fileName.lowercase()
             var count = 0
-            stream.use { input ->
-                if (lower.endsWith(".so")) {
+
+            if (lower.endsWith(".so")) {
+                stream.use { input ->
                     val dest = File(nativeDir, fileName)
                     dest.outputStream().use { input.copyTo(it) }
                     dest.setExecutable(true, false)
+                    dest.setReadable(true, false)
                     count = 1
                     onLog("[NativeLibs] Imported ${dest.name} (${dest.length() / 1024} KB)")
-                } else {
-                    count = extractArm64SoFromZipStream(input, onLog)
                 }
+            } else {
+                onLog("[NativeLibs] Copying archive (${fileName}) to cache for ZIP inspection...")
+                stream.use { input ->
+                    tempCopy.outputStream().use { out -> input.copyTo(out) }
+                }
+                count = extractSoFromLocalZipFile(tempCopy, onLog)
             }
+
+            ensureGlfwAliases()
+            markAllExecutable()
             Result.success(count)
         } catch (e: Exception) {
             Result.failure(e)
+        } finally {
+            tempCopy.delete()
+        }
+    }
+
+    private fun extractSoFromLocalZipFile(archiveFile: File, onLog: (String) -> Unit): Int {
+        var count = 0
+        val abis = preferredAbis()
+        val chosenAbi = ZipFile(archiveFile).use { zf ->
+            val entries = zf.entries().toList()
+            val availableAbis = abis.filter { abi ->
+                entries.any { !it.isDirectory && it.name.startsWith("lib/$abi/") && it.name.endsWith(".so") }
+            }
+            availableAbis.firstOrNull()
+        }
+
+        onLog("[NativeLibs] Detected device ABIs=${abis.joinToString()} -> Selected APK ABI=${chosenAbi ?: "root"}")
+
+        ZipFile(archiveFile).use { zf ->
+            val entries = zf.entries()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (entry.isDirectory) continue
+                val name = entry.name
+                val lower = name.lowercase()
+                if (!lower.endsWith(".so")) continue
+
+                val matchesAbi = if (chosenAbi != null) {
+                    name.startsWith("lib/$chosenAbi/")
+                } else {
+                    !name.contains("/")
+                }
+
+                if (matchesAbi) {
+                    val baseName = File(name).name
+                    val outFile = File(nativeDir, baseName)
+                    zf.getInputStream(entry).use { input ->
+                        outFile.outputStream().use { out -> input.copyTo(out) }
+                    }
+                    outFile.setExecutable(true, false)
+                    outFile.setReadable(true, false)
+                    count++
+                    onLog("[NativeLibs] + $baseName (${outFile.length() / 1024} KB)")
+                }
+            }
+        }
+        return count
+    }
+
+    private fun ensureGlfwAliases() {
+        val targetGlfwSo = File(nativeDir, "libglfw.so")
+        if (!targetGlfwSo.exists() || targetGlfwSo.length() < 1024L) {
+            val candidates = listOf("liblwjgl_glfw.so", "libpojavexec.so", "libboat.so")
+            for (cand in candidates) {
+                val f = File(nativeDir, cand)
+                if (f.exists() && f.length() > 1024L) {
+                    f.copyTo(targetGlfwSo, overwrite = true)
+                    break
+                }
+            }
+        }
+    }
+
+    private fun markAllExecutable() {
+        nativeDir.listFiles()?.forEach { f ->
+            if (f.name.endsWith(".so")) {
+                f.setExecutable(true, false)
+                f.setReadable(true, false)
+            }
         }
     }
 
     private fun extractNativeLibsFromGithubApkReleases(onLog: (String) -> Unit) {
         val repos = listOf(
+            "MojoLauncherTeam/MojoLauncher",
             "ZalithLauncher/ZalithLauncher",
-            "AngelAuraMC/Amethyst-Android",
-            "PojavLauncherTeam/PojavLauncher"
+            "AngelAuraMC/Amethyst-Android"
         )
 
         for (repo in repos) {
             try {
                 onLog("[NativeLibs] Checking $repo releases...")
                 val req = Request.Builder()
-                    .url("https://api.github.com/repos/$repo/releases?per_page=8")
+                    .url("https://api.github.com/repos/$repo/releases?per_page=6")
                     .header("Accept", "application/vnd.github+json")
                     .header("User-Agent", "AetherLauncher-Android")
                     .build()
@@ -114,13 +190,12 @@ class NativeRendererManager(private val paths: AetherPaths) {
                             val url = asset.optString("browser_download_url", "")
                             if (url.isNotBlank() &&
                                 (name.endsWith(".apk") || name.endsWith(".zip")) &&
-                                !name.contains("armeabi-v7a") &&
                                 !name.contains("x86")
                             ) {
-                                onLog("[NativeLibs] Streaming ARM64 .so libs from ${asset.optString("name")}...")
+                                onLog("[NativeLibs] Streaming .so libs from ${asset.optString("name")}...")
                                 val extracted = streamExtractSoFromRemoteZip(url, onLog)
                                 if (extracted > 0) {
-                                    onLog("[NativeLibs] Extracted $extracted native ARM64 libraries into ${nativeDir.absolutePath}")
+                                    onLog("[NativeLibs] Extracted $extracted native libraries into ${nativeDir.absolutePath}")
                                     return
                                 }
                             }
@@ -148,30 +223,24 @@ class NativeRendererManager(private val paths: AetherPaths) {
 
     private fun extractArm64SoFromZipStream(input: InputStream, onLog: (String) -> Unit): Int {
         var count = 0
-        val wantedPrefixes = listOf(
-            "libltw", "libgl4es", "libosmesa", "libangle", "libegl_angle",
-            "libglfw", "liblwjgl", "libpojav", "libboat", "libmobileglues", "libopenal"
-        )
+        val abis = preferredAbis()
         ZipInputStream(input).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
                 val entryName = entry.name
                 val lower = entryName.lowercase()
                 if (!entry.isDirectory && lower.endsWith(".so") &&
-                    (lower.contains("arm64-v8a/") || !lower.contains("/"))
+                    (abis.any { lower.contains("$it/") } || !lower.contains("/"))
                 ) {
                     val baseName = File(entryName).name
-                    val baseLower = baseName.lowercase()
-                    if (wantedPrefixes.any { baseLower.startsWith(it) }) {
-                        val outFile = File(nativeDir, baseName)
-                        outFile.outputStream().use { out ->
-                            zis.copyTo(out)
-                        }
-                        outFile.setExecutable(true, false)
-                        outFile.setReadable(true, false)
-                        count++
-                        onLog("[NativeLibs] + $baseName (${outFile.length() / 1024} KB)")
+                    val outFile = File(nativeDir, baseName)
+                    outFile.outputStream().use { out ->
+                        zis.copyTo(out)
                     }
+                    outFile.setExecutable(true, false)
+                    outFile.setReadable(true, false)
+                    count++
+                    onLog("[NativeLibs] + $baseName (${outFile.length() / 1024} KB)")
                 }
                 zis.closeEntry()
                 entry = zis.nextEntry

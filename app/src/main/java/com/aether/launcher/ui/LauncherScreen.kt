@@ -968,7 +968,7 @@ private fun CompactSettingsAndThemeTab(
                 ) {
                     Icon(Icons.Rounded.Memory, contentDescription = null, modifier = Modifier.size(13.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Import Native Renderer & GLFW (.so / .apk / .zip)", fontSize = 10.sp)
+                    Text(if (state.isBusy) state.statusText else "Import Native Renderer & GLFW (.so / .apk / .zip)", fontSize = 10.sp)
                 }
             }
         }
