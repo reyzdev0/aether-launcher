@@ -856,6 +856,14 @@ private fun CompactSettingsAndThemeTab(
         }
     }
 
+    val nativeSoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onImportNativeSo(uri)
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -948,6 +956,17 @@ private fun CompactSettingsAndThemeTab(
                             }
                         }
                     }
+                }
+                OutlinedButton(
+                    onClick = { nativeSoPickerLauncher.launch(arrayOf("*/*")) },
+                    enabled = !state.isBusy,
+                    shape = RoundedCornerShape(7.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth().height(28.dp)
+                ) {
+                    Icon(Icons.Rounded.Memory, contentDescription = null, modifier = Modifier.size(13.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Import Native Renderer & GLFW (.so / .apk / .zip)", fontSize = 10.sp)
                 }
             }
         }

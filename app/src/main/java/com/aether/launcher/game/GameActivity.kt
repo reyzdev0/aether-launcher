@@ -213,49 +213,23 @@ private fun GameRuntimeScreen(
                     )
                 }
 
-                if (AetherNativeBridge.isNativeLoaded && libJli.exists() && bundle.glfwShimSo.exists()) {
-                    pushLog("[JVM-JNI] Launching Minecraft in-process via JLI_Launch (${libJli.name})...")
-                    val jliArgs = (listOf(javaBin.absolutePath) + spec.jvmCommand).toTypedArray()
-                    val exitCode = AetherNativeBridge.nativeLaunchJli(libJli.absolutePath, jliArgs)
-                    withContext(Dispatchers.Main) {
-                        processExitCode = exitCode
-                        pushLog("[JVM-JNI] JLI_Launch finished with code $exitCode")
-                    }
-                } else {
-                    if (!javaBin.exists()) {
-                        pushLog("[Error] bin/java not found in ${runtimeDir.absolutePath}")
-                        return@withContext
-                    }
-                    if (!bundle.glfwShimSo.exists()) {
-                        pushLog("[Warning] libglfw.so Android LWJGL bridge not yet in ${nativeMgr.nativeDir.absolutePath}.")
-                        pushLog("[Hint] Place Android libglfw.so + ${initialConfig.renderer.soName} in ${nativeMgr.nativeDir.absolutePath} for full 3D rendering.")
-                    }
+                if (!AetherNativeBridge.isNativeLoaded) {
+                    pushLog("[Error] libaether_jni.so failed to load on this device.")
+                    return@withContext
+                }
+                if (!libJli.exists()) {
+                    pushLog("[Error] libjli.so not found in ${runtimeDir.absolutePath}. Please re-download JRE in Settings.")
+                    return@withContext
+                }
 
-                    javaBin.setExecutable(true, false)
-                    val fullCmd = listOf(javaBin.absolutePath) + spec.jvmCommand
-                    val pb = ProcessBuilder(fullCmd)
-                    pb.directory(paths.minecraftDir)
-                    pb.redirectErrorStream(true)
-                    val env = pb.environment()
-                    spec.envVars.forEach { (k, v) -> env[k] = v }
-
-                    pushLog("[JVM] Starting Minecraft main class: ${spec.mainClass}...")
-                    val proc = pb.start()
-                    onProcessStarted(proc)
-
-                    val reader = BufferedReader(InputStreamReader(proc.inputStream))
-                    var line: String? = null
-                    while (isActive && reader.readLine().also { line = it } != null) {
-                        val l = line ?: continue
-                        withContext(Dispatchers.Main) {
-                            pushLog(l)
-                        }
-                    }
-                    val code = proc.waitFor()
-                    withContext(Dispatchers.Main) {
-                        processExitCode = code
-                        pushLog("[JVM] Game process exited with code $code")
-                    }
+                // Change native working directory to minecraftDir before JLI_Launch
+                AetherNativeBridge.nativeSetEnv("user.dir", paths.minecraftDir.absolutePath)
+                pushLog("[JVM-JNI] Starting Minecraft via in-process JLI_Launch (${libJli.name})...")
+                val jliArgs = (listOf(javaBin.absolutePath) + spec.jvmCommand).toTypedArray()
+                val exitCode = AetherNativeBridge.nativeLaunchJli(libJli.absolutePath, jliArgs)
+                withContext(Dispatchers.Main) {
+                    processExitCode = exitCode
+                    pushLog("[JVM-JNI] JLI_Launch finished with code $exitCode")
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {

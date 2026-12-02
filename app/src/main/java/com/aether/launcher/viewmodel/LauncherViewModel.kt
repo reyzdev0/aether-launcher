@@ -51,9 +51,9 @@ data class LauncherUiState(
     val isLoadingFabric: Boolean = false,
     val installedMods: List<ModItem> = emptyList(),
     val announcement: UpdateAnnouncement = UpdateAnnouncement(
-        versionCode = 14,
-        versionName = "v0.4.0",
-        title = "Native C++ JNI SurfaceView Bridge, Renderer Loader & GLFW Input",
+        versionCode = 15,
+        versionName = "v0.4.1",
+        title = "Fix JVM error=2 (Direct JLI_Launch) & Auto ARM64 .so Extractor",
         date = "Dec 2026",
         highlights = listOf(
             "Fix HTTP 404 Download JRE: Resolusi otomatis rilis ARM64 terbaru via GitHub Releases API + mirror cadangan.",
@@ -278,6 +278,30 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                             statusText = "Runtime error: ${err.message}"
                         )
                     }
+                }
+            )
+        }
+    }
+
+
+    fun importNativeSoBundle(uri: Uri) {
+        if (_uiState.value.isBusy) return
+        val context = getApplication<Application>().applicationContext
+        val fileName = queryDisplayName(context, uri) ?: "native_bundle.zip"
+        activeJob = viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, statusText = "Importing Native .so Libraries...") }
+            val mgr = com.aether.launcher.core.NativeRendererManager(paths)
+            val res = mgr.importNativeBundleFromUri(context, uri, fileName) { msg ->
+                appendLog(msg)
+            }
+            res.fold(
+                onSuccess = { count ->
+                    appendLog("[Done] Imported $count ARM64 native .so file(s) into ${mgr.nativeDir.absolutePath}")
+                    _uiState.update { it.copy(isBusy = false, statusText = "Native .so Ready ($count libs)") }
+                },
+                onFailure = { e ->
+                    appendLog("[Error] Native .so import failed: ${e.message}")
+                    _uiState.update { it.copy(isBusy = false, statusText = "Import Failed") }
                 }
             )
         }

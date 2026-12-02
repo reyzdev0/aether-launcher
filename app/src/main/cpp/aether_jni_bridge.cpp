@@ -10,6 +10,7 @@
 #include <vector>
 #include <unistd.h>
 #include <pthread.h>
+#include <fcntl.h>
 
 #define LOG_TAG "AetherJNI"
 #define ALOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -23,8 +24,9 @@ static double g_cursor_y = 360.0;
 static JavaVM* g_jvm = nullptr;
 static jobject g_callback_obj = nullptr;
 static jmethodID g_on_native_log_method = nullptr;
+static bool g_stdio_redirected = false;
+static int g_pipe_fd[2] = {-1, -1};
 
-// Function pointer typedef for OpenJDK libjli JLI_Launch
 typedef int (*JLI_Launch_func)(
     int argc, char ** argv,
     int jargc, const char** jargv,
@@ -39,7 +41,6 @@ typedef int (*JLI_Launch_func)(
     jint ergo
 );
 
-// Function pointer typedefs for Boat/Pojav GLFW native hooks if loaded
 typedef void (*glfw_set_window_ptr_t)(ANativeWindow* win, int w, int h);
 typedef void (*glfw_cursor_pos_t)(double x, double y);
 typedef void (*glfw_mouse_btn_t)(int button, int action, int mods);
@@ -62,11 +63,47 @@ static void sendLogToKotlin(const char* msg) {
     }
     if (env) {
         jstring jmsg = env->NewStringUTF(msg);
-        env->CallVoidMethod(g_callback_obj, g_on_native_log_method, jmsg);
-        env->DeleteLocalRef(jmsg);
+        if (jmsg) {
+            env->CallVoidMethod(g_callback_obj, g_on_native_log_method, jmsg);
+            env->DeleteLocalRef(jmsg);
+        }
         if (attached) {
             g_jvm->DetachCurrentThread();
         }
+    }
+}
+
+static void* stdioReaderThread(void*) {
+    char buf[1024];
+    std::string lineBuf;
+    ssize_t n;
+    while ((n = read(g_pipe_fd[0], buf, sizeof(buf) - 1)) > 0) {
+        buf[n] = '\0';
+        for (ssize_t i = 0; i < n; i++) {
+            if (buf[i] == '\n') {
+                if (!lineBuf.empty()) {
+                    sendLogToKotlin(lineBuf.c_str());
+                    lineBuf.clear();
+                }
+            } else if (buf[i] != '\r') {
+                lineBuf.push_back(buf[i]);
+            }
+        }
+    }
+    return nullptr;
+}
+
+static void startStdioRedirect() {
+    if (g_stdio_redirected) return;
+    if (pipe(g_pipe_fd) == 0) {
+        setvbuf(stdout, nullptr, _IONBF, 0);
+        setvbuf(stderr, nullptr, _IONBF, 0);
+        dup2(g_pipe_fd[1], STDOUT_FILENO);
+        dup2(g_pipe_fd[1], STDERR_FILENO);
+        pthread_t tid;
+        pthread_create(&tid, nullptr, stdioReaderThread, nullptr);
+        pthread_detach(tid);
+        g_stdio_redirected = true;
     }
 }
 
@@ -75,7 +112,6 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     return JNI_VERSION_1_6;
 }
 
-// Exported C symbols so LWJGL/GLFW Android wrappers can query ANativeWindow directly
 extern "C" __attribute__((visibility("default"))) ANativeWindow* aetherGetNativeWindow() {
     return g_window;
 }
@@ -99,6 +135,7 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeRegisterCallback(JNIEnv* e
         jclass cls = env->GetObjectClass(callback);
         g_on_native_log_method = env->GetMethodID(cls, "onNativeLog", "(Ljava/lang/String;)V");
     }
+    startStdioRedirect();
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -114,7 +151,7 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeSetSurface(JNIEnv* env, jo
         ANativeWindow_setBuffersGeometry(g_window, g_window_width, g_window_height, WINDOW_FORMAT_RGBA_8888);
 
         char buf[160];
-        snprintf(buf, sizeof(buf), "[NativeJNI] ANativeWindow bound (%dx%d) ptr=%p", g_window_width, g_window_height, (void*)g_window);
+        snprintf(buf, sizeof(buf), "[NativeJNI] ANativeWindow bound (%dx%d)", g_window_width, g_window_height);
         sendLogToKotlin(buf);
 
         if (p_set_window) {
@@ -143,16 +180,18 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeLoadRendererAndGlfw(
     const char* glfwPath = env->GetStringUTFChars(jGlfwShimPath, nullptr);
 
     bool ok = false;
-    void* rendererHandle = dlopen(rendererPath, RTLD_NOW | RTLD_GLOBAL);
-    if (rendererHandle) {
-        char buf[256];
-        snprintf(buf, sizeof(buf), "[NativeJNI] Loaded OpenGL Renderer library: %s", rendererPath);
-        sendLogToKotlin(buf);
-        ok = true;
-    } else {
-        char buf[256];
-        snprintf(buf, sizeof(buf), "[NativeJNI] Renderer dlopen note (%s): %s", rendererPath, dlerror());
-        sendLogToKotlin(buf);
+    if (rendererPath && strlen(rendererPath) > 0) {
+        void* rendererHandle = dlopen(rendererPath, RTLD_NOW | RTLD_GLOBAL);
+        if (rendererHandle) {
+            char buf[256];
+            snprintf(buf, sizeof(buf), "[NativeJNI] Loaded Renderer: %s", rendererPath);
+            sendLogToKotlin(buf);
+            ok = true;
+        } else {
+            char buf[256];
+            snprintf(buf, sizeof(buf), "[NativeJNI] Renderer note: %s", dlerror());
+            sendLogToKotlin(buf);
+        }
     }
 
     if (glfwPath && strlen(glfwPath) > 0) {
@@ -163,7 +202,7 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeLoadRendererAndGlfw(
             p_cursor_pos = (glfw_cursor_pos_t)dlsym(glfwHandle, "boatCursorPos");
             p_mouse_btn = (glfw_mouse_btn_t)dlsym(glfwHandle, "boatMouseButton");
             p_key_event = (glfw_key_event_t)dlsym(glfwHandle, "boatKeyEvent");
-            sendLogToKotlin("[NativeJNI] LWJGL/GLFW Android Bridge symbols bound!");
+            sendLogToKotlin("[NativeJNI] LWJGL/GLFW Android Bridge bound!");
             if (g_window && p_set_window) {
                 p_set_window(g_window, g_window_width, g_window_height);
             }
@@ -205,10 +244,11 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeLaunchJli(
     jstring jLibJliPath,
     jobjectArray jArgs
 ) {
+    startStdioRedirect();
     const char* libJliPath = env->GetStringUTFChars(jLibJliPath, nullptr);
     void* jliHandle = dlopen(libJliPath, RTLD_NOW | RTLD_GLOBAL);
     if (!jliHandle) {
-        char errBuf[320];
+        char errBuf[360];
         snprintf(errBuf, sizeof(errBuf), "[NativeJNI] Failed to dlopen libjli.so: %s", dlerror());
         sendLogToKotlin(errBuf);
         env->ReleaseStringUTFChars(jLibJliPath, libJliPath);
@@ -239,7 +279,7 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeLaunchJli(
         argv.push_back(const_cast<char*>(s.c_str()));
     }
 
-    sendLogToKotlin("[NativeJNI] Invoking JLI_Launch in-process with ANativeWindow...");
+    sendLogToKotlin("[NativeJNI] Invoking JLI_Launch in-process...");
     env->ReleaseStringUTFChars(jLibJliPath, libJliPath);
 
     return jliLaunch(
