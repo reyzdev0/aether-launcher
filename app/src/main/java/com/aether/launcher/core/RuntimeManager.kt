@@ -31,17 +31,18 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
     }
 
     private fun resolveDynamicUrlsFromGitHub(option: JavaRuntimeOption): List<String> {
-        val majorTag = when (option) {
-            JavaRuntimeOption.JRE_21 -> "jre21"
-            JavaRuntimeOption.JRE_17 -> "jre17"
-            JavaRuntimeOption.JRE_8 -> "jre8"
+        val majorTags = when (option) {
+            JavaRuntimeOption.JRE_21 -> listOf("jre21", "jre-21", "jdk21", "21")
+            JavaRuntimeOption.JRE_17 -> listOf("jre17", "jre-17", "jdk17", "17")
+            JavaRuntimeOption.JRE_8 -> listOf("jre8", "jre-8", "jdk8", "8")
         }
-        val archTokens = if (is64BitDevice()) listOf("arm64", "aarch64") else listOf("arm-", "arm_", "armeabi", "armv7")
+        val archTokens = if (is64BitDevice()) listOf("arm64", "aarch64") else listOf("arm-", "arm_", "armeabi", "armv7", "arm32")
         val repos = listOf(
-            "PojavLauncherTeam/android-openjdk-build-multiarch",
+            "QuestCraftPlusPlus/android-openjdk-build-multiarch",
             "AngelAuraMC/android-openjdk-build-multiarch",
             "ZalithLauncher/android-openjdk-build-multiarch",
-            "MojoLauncherTeam/android-openjdk-build-multiarch"
+            "mojolauncher/android-openjdk-build-multiarch",
+            "PojavLauncherTeam/android-openjdk-build-multiarch"
         )
         val found = mutableListOf<String>()
 
@@ -62,20 +63,22 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
                             val rel = releases.getJSONObject(i)
                             val tag = rel.optString("tag_name", "").lowercase()
                             val name = rel.optString("name", "").lowercase()
-                            if (tag.contains(majorTag) || name.contains(majorTag)) {
-                                val assets = rel.optJSONArray("assets") ?: continue
-                                for (j in 0 until assets.length()) {
-                                    val asset = assets.getJSONObject(j)
-                                    val assetName = asset.optString("name", "").lowercase()
-                                    val dlUrl = asset.optString("browser_download_url", "")
-                                    val matchesArch = archTokens.any { assetName.contains(it) } &&
-                                        (is64BitDevice() || !assetName.contains("arm64"))
-                                    if (dlUrl.isNotBlank() &&
-                                        matchesArch &&
-                                        (assetName.endsWith(".tar.xz") || assetName.endsWith(".tar.gz") || assetName.endsWith(".zip"))
-                                    ) {
-                                        found.add(dlUrl)
-                                    }
+                            val assets = rel.optJSONArray("assets") ?: continue
+                            for (j in 0 until assets.length()) {
+                                val asset = assets.getJSONObject(j)
+                                val assetName = asset.optString("name", "").lowercase()
+                                val dlUrl = asset.optString("browser_download_url", "")
+                                val isArchive = assetName.endsWith(".tar.xz") || assetName.endsWith(".tar.gz") || assetName.endsWith(".zip")
+                                if (dlUrl.isBlank() || !isArchive || assetName.contains("ios") || assetName.contains("x86")) continue
+
+                                val matchesVersion = majorTags.any { t ->
+                                    tag.contains(t) || name.contains(t) || assetName.contains(t)
+                                }
+                                val matchesArch = archTokens.any { assetName.contains(it) } ||
+                                    (is64BitDevice() && (assetName == "jre-21.zip" || assetName == "jre-17.zip" || assetName == "jre-8.zip" || assetName == "jre.zip"))
+
+                                if (matchesVersion && matchesArch) {
+                                    found.add(dlUrl)
                                 }
                             }
                         }
@@ -83,34 +86,35 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
                 }
             } catch (_: Exception) {
             }
-            if (found.isNotEmpty()) break
         }
-        return found
+        return found.distinct()
     }
 
     private fun getFallbackUrls(option: JavaRuntimeOption): List<String> {
         return if (is64BitDevice()) {
             when (option) {
                 JavaRuntimeOption.JRE_21 -> listOf(
-                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre21-ec28559-2024-03-19/jre21-arm64-2024-03-19-release.tar.xz"
+                    "https://github.com/QuestCraftPlusPlus/android-openjdk-build-multiarch/releases/download/jre21-20250404/JRE-21.zip",
+                    "https://nightly.link/PojavLauncherTeam/android-openjdk-build-multiarch/actions/runs/8216398145/jre21-aarch64.zip",
+                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre17-ec28559/jre17-arm64-20210825-release.tar.xz"
                 )
                 JavaRuntimeOption.JRE_17 -> listOf(
-                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre17-2023-09-29/jre17-arm64-2023-09-29-release.tar.xz"
+                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre17-ec28559/jre17-arm64-20210825-release.tar.xz"
                 )
                 JavaRuntimeOption.JRE_8 -> listOf(
-                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre8-2023-09-29/jre8-arm64-2023-09-29-release.tar.xz"
+                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre8-pojav/jre8-arm64-20210825-release.tar.xz"
                 )
             }
         } else {
             when (option) {
                 JavaRuntimeOption.JRE_21 -> listOf(
-                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre21-ec28559-2024-03-19/jre21-arm-2024-03-19-release.tar.xz"
+                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre17-ec28559/jre17-arm-20210825-release.tar.xz"
                 )
                 JavaRuntimeOption.JRE_17 -> listOf(
-                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre17-2023-09-29/jre17-arm-2023-09-29-release.tar.xz"
+                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre17-ec28559/jre17-arm-20210825-release.tar.xz"
                 )
                 JavaRuntimeOption.JRE_8 -> listOf(
-                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre8-2023-09-29/jre8-arm-2023-09-29-release.tar.xz"
+                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre8-pojav/jre8-arm-20210825-release.tar.xz"
                 )
             }
         }
@@ -281,6 +285,17 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
                     zis.closeEntry()
                     entry = zis.nextEntry
                 }
+            }
+            // If the ZIP wrapped an inner .tar.xz / .tar.gz archive (e.g. GitHub Actions artifact zip), unpack it!
+            val innerTar = targetDir.listFiles()?.firstOrNull {
+                it.isFile && (it.name.endsWith(".tar.xz") || it.name.endsWith(".tar.gz") || it.name.endsWith(".tgz"))
+            }
+            if (innerTar != null) {
+                val innerTemp = File(context.cacheDir, "inner_${innerTar.name}")
+                innerTar.copyTo(innerTemp, overwrite = true)
+                extractArchiveToRuntimeDir(innerTemp.inputStream(), innerTemp.name, option, onLog)
+                innerTemp.delete()
+                return
             }
         } else {
             val decompressed: InputStream = when {

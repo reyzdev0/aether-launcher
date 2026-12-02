@@ -8,7 +8,9 @@ import androidx.lifecycle.viewModelScope
 import com.aether.launcher.core.AetherPaths
 import com.aether.launcher.core.PrefsManager
 import com.aether.launcher.core.RuntimeBridge
+import com.aether.launcher.core.RemoteAppRelease
 import com.aether.launcher.core.RuntimeManager
+import com.aether.launcher.core.SelfUpdater
 import com.aether.launcher.model.*
 import com.aether.launcher.network.MojangRepository
 import kotlinx.coroutines.Dispatchers
@@ -54,9 +56,9 @@ data class LauncherUiState(
     val isLoadingFabric: Boolean = false,
     val installedMods: List<ModItem> = emptyList(),
     val announcement: UpdateAnnouncement = UpdateAnnouncement(
-        versionCode = 17,
-        versionName = "v0.4.3",
-        title = "60fps Smooth UI Navigation, Lazy Settings & Async I/O (Helio P35 Boost)",
+        versionCode = 19,
+        versionName = "v0.4.4",
+        title = "In-App Self-Updater (Update Tanpa Uninstall) & Persistent Keystore",
         date = "Dec 2026",
         highlights = listOf(
             "Fix HTTP 404 Download JRE: Resolusi otomatis rilis ARM64 terbaru via GitHub Releases API + mirror cadangan.",
@@ -64,13 +66,19 @@ data class LauncherUiState(
             "Virtual Mouse (4 gaya pointer yang bisa diganti), Touch Gesture, & Full Keyboard A-Z / 1-9 / Simbol + Custom Button Mapper."
         )
     ),
-    val showUpdateDialog: Boolean = false
+    val showUpdateDialog: Boolean = false,
+    val remoteRelease: RemoteAppRelease? = null,
+    val isCheckingUpdate: Boolean = false,
+    val isDownloadingApkUpdate: Boolean = false,
+    val apkUpdateProgress: Float = 0f,
+    val apkUpdateStatus: String = ""
 )
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
     val paths = AetherPaths(application.applicationContext)
     private val prefsManager = PrefsManager(application.applicationContext)
     private val runtimeManager = RuntimeManager(application.applicationContext, paths)
+    private val selfUpdater = SelfUpdater(application.applicationContext)
     private val repository = MojangRepository()
     private var activeJob: Job? = null
 
@@ -111,6 +119,100 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         refreshModsList()
         loadMojangVersions()
         loadFabricGameVersions()
+        checkAppUpdate(manual = false)
+    }
+
+
+    fun checkAppUpdate(manual: Boolean = true) {
+        if (_uiState.value.isCheckingUpdate) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isCheckingUpdate = true,
+                    apkUpdateStatus = if (manual) "Mengecek rilis terbaru di GitHub..." else it.apkUpdateStatus
+                )
+            }
+            val result = selfUpdater.checkForUpdate()
+            result.fold(
+                onSuccess = { release ->
+                    if (release != null && release.isNewer) {
+                        appendLog("[Updater] Tersedia versi baru ${release.versionName} (${release.title})!")
+                        _uiState.update {
+                            it.copy(
+                                isCheckingUpdate = false,
+                                remoteRelease = release,
+                                showUpdateDialog = true,
+                                apkUpdateStatus = "Update tersedia: ${release.versionName}"
+                            )
+                        }
+                    } else {
+                        if (manual) {
+                            appendLog("[Updater] Aether Launcher sudah versi terbaru (${_uiState.value.announcement.versionName}).")
+                        }
+                        _uiState.update {
+                            it.copy(
+                                isCheckingUpdate = false,
+                                remoteRelease = release,
+                                apkUpdateStatus = if (manual) "Sudah versi terbaru (${_uiState.value.announcement.versionName})" else ""
+                            )
+                        }
+                    }
+                },
+                onFailure = { e ->
+                    if (manual) {
+                        appendLog("[Updater] Gagal mengecek update: ${e.message}")
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isCheckingUpdate = false,
+                            apkUpdateStatus = if (manual) "Cek update gagal: ${e.message}" else ""
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun downloadAndInstallAppUpdate() {
+        val release = _uiState.value.remoteRelease ?: return
+        if (_uiState.value.isDownloadingApkUpdate) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isDownloadingApkUpdate = true,
+                    apkUpdateProgress = 0.05f,
+                    apkUpdateStatus = "Mengunduh ${release.versionName}..."
+                )
+            }
+            appendLog("[Updater] Downloading ${release.versionName} APK...")
+            val res = selfUpdater.downloadAndInstallApk(release) { pct, label ->
+                _uiState.update {
+                    it.copy(apkUpdateProgress = pct, apkUpdateStatus = label)
+                }
+            }
+            res.fold(
+                onSuccess = {
+                    appendLog("[Updater] Membuka installer Android untuk timpa update tanpa hapus data...")
+                    _uiState.update {
+                        it.copy(
+                            isDownloadingApkUpdate = false,
+                            apkUpdateProgress = 1f,
+                            apkUpdateStatus = "Installer terbuka! Klik Update."
+                        )
+                    }
+                },
+                onFailure = { e ->
+                    appendLog("[Updater] Gagal download APK update: ${e.message}")
+                    _uiState.update {
+                        it.copy(
+                            isDownloadingApkUpdate = false,
+                            apkUpdateProgress = 0f,
+                            apkUpdateStatus = "Error: ${e.message}"
+                        )
+                    }
+                }
+            )
+        }
     }
 
     fun dismissUpdateDialog() {
@@ -436,7 +538,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         appendLog("[Auth] Switched & saved active profile: ${profile.username}")
     }
 
-    fun loadFabricGameVersions() {
+    fun loadFabricGameVersions()
+        checkAppUpdate(manual = false) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingFabric = true) }
             repository.fetchFabricGameVersions().fold(

@@ -162,8 +162,10 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
 
     if (state.showUpdateDialog) {
         UpdateAnnouncementDialog(
-            announcement = state.announcement,
+            state = state,
             elevatedColor = surfaceElevated,
+            onCheckUpdate = { viewModel.checkAppUpdate(manual = true) },
+            onInstallUpdate = viewModel::downloadAndInstallAppUpdate,
             onDismiss = viewModel::dismissUpdateDialog
         )
     }
@@ -305,7 +307,7 @@ private fun CompactHomeTab(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
-                StatusPill(text = "UPDATE ${state.announcement.versionName}", color = primary)
+                StatusPill(text = if (state.remoteRelease?.isNewer == true) "NEW ${state.remoteRelease.versionName}" else "UPDATE ${state.announcement.versionName}", color = if (state.remoteRelease?.isNewer == true) secondary else primary)
                 Text(
                     text = state.announcement.title,
                     color = TextPrimary,
@@ -1415,10 +1417,15 @@ private fun AccountDialog(
 
 @Composable
 private fun UpdateAnnouncementDialog(
-    announcement: UpdateAnnouncement,
+    state: LauncherUiState,
     elevatedColor: Color,
+    onCheckUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val announcement = state.announcement
+    val remote = state.remoteRelease
+    val hasNewer = remote?.isNewer == true
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
 
@@ -1427,10 +1434,25 @@ private fun UpdateAnnouncementDialog(
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Rounded.NewReleases, contentDescription = null, tint = primary, modifier = Modifier.size(20.dp))
+                Icon(
+                    if (hasNewer) Icons.Rounded.SystemUpdate else Icons.Rounded.NewReleases,
+                    contentDescription = null,
+                    tint = if (hasNewer) secondary else primary,
+                    modifier = Modifier.size(20.dp)
+                )
                 Column {
-                    Text("What's New in ${announcement.versionName}", color = TextPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                    Text("${announcement.title} • ${announcement.date}", color = primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (hasNewer) "Update Tersedia: ${remote!!.versionName}" else "What's New in ${announcement.versionName}",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 15.sp
+                    )
+                    Text(
+                        if (hasNewer) "${remote!!.title} • ${remote.publishedAt}" else "${announcement.title} • ${announcement.date}",
+                        color = if (hasNewer) secondary else primary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         },
@@ -1443,21 +1465,70 @@ private fun UpdateAnnouncementDialog(
                     .padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                announcement.highlights.forEach { item ->
-                    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("•", color = secondary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        Text(item, color = TextPrimary, fontSize = 11.sp, lineHeight = 15.sp)
+                if (hasNewer) {
+                    Text(
+                        remote!!.releaseNotes,
+                        color = TextPrimary,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        maxLines = 6,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "• Update langsung menimpa aplikasi tanpa menghapus data Minecraft, JRE, atau akun.",
+                        color = secondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                } else {
+                    announcement.highlights.forEach { item ->
+                        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("•", color = secondary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(item, color = TextPrimary, fontSize = 11.sp, lineHeight = 15.sp)
+                        }
                     }
+                }
+
+                if (state.isDownloadingApkUpdate) {
+                    LinearProgressIndicator(
+                        progress = { state.apkUpdateProgress },
+                        color = secondary,
+                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
+                    )
+                }
+
+                if (state.apkUpdateStatus.isNotBlank()) {
+                    Text(state.apkUpdateStatus, color = primary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
                 }
             }
         },
         confirmButton = {
-            Button(
-                onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = Color.Black),
-                modifier = Modifier.height(32.dp)
-            ) {
-                Text("Got It", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (hasNewer) {
+                    Button(
+                        onClick = onInstallUpdate,
+                        enabled = !state.isDownloadingApkUpdate,
+                        colors = ButtonDefaults.buttonColors(containerColor = secondary, contentColor = Color.Black),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Text(if (state.isDownloadingApkUpdate) "Downloading..." else "Update Sekarang", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onCheckUpdate,
+                        enabled = !state.isCheckingUpdate,
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Text(if (state.isCheckingUpdate) "Checking..." else "Cek Update GitHub", fontSize = 10.sp, color = TextPrimary)
+                    }
+                }
+                Button(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = Color.Black),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Text("Tutup", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
     )
