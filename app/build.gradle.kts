@@ -81,6 +81,7 @@ android {
 }
 
 dependencies {
+    implementation(files("libs/ltw-release.aar"))
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.2")
 
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")

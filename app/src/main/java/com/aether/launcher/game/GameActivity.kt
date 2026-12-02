@@ -85,6 +85,9 @@ class GameActivity : ComponentActivity() {
                     onProcessStarted = { proc -> gameProcess = proc },
                     onExitGame = {
                         try {
+                            if (AetherNativeBridge.isNativeLoaded) {
+                                AetherNativeBridge.nativeRegisterCallback(null)
+                            }
                             gameProcess?.destroy()
                         } catch (_: Exception) {
                         }
@@ -208,11 +211,23 @@ private fun GameRuntimeScreen(
                     }
                     AetherNativeBridge.nativeSetEnv("AETHER_NATIVE_DIR", nativeMgr.nativeDir.absolutePath)
 
-                    // Preload common C++ / shader dependencies if present in internal nativeDir
-                    listOf("libc++_shared.so", "libbytehook.so", "libshaderc.so", "libspirv-cross-c-shared.so").forEach { depName ->
+                    // Preload C++, shader, and Mojo/Pojav exec dependencies before loading libglfw.so
+                    listOf(
+                        "libc++_shared.so",
+                        "libbytehook.so",
+                        "libshaderc.so",
+                        "libspirv-cross-c-shared.so",
+                        "libmojoexec.so",
+                        "libpojavexec.so"
+                    ).forEach { depName ->
                         val depFile = File(nativeMgr.nativeDir, depName)
                         if (depFile.exists()) {
-                            try { System.load(depFile.absolutePath) } catch (_: Throwable) {}
+                            try {
+                                System.load(depFile.absolutePath)
+                                pushLog("[NativeJNI] Preloaded dependency: $depName")
+                            } catch (t: Throwable) {
+                                pushLog("[NativeJNI] Dependency load note ($depName): ${t.message}")
+                            }
                         }
                     }
 

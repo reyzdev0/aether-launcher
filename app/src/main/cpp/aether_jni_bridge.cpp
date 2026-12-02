@@ -6,6 +6,7 @@
 #include <GLES3/gl3.h>
 #include <dlfcn.h>
 #include <stdlib.h>
+#include <string.h>
 #include <string>
 #include <vector>
 #include <unistd.h>
@@ -17,6 +18,7 @@
 #define ALOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
 static ANativeWindow* g_window = nullptr;
+static jobject g_surface_global = nullptr;
 static int g_window_width = 1280;
 static int g_window_height = 720;
 static double g_cursor_x = 640.0;
@@ -41,15 +43,34 @@ typedef int (*JLI_Launch_func)(
     jint ergo
 );
 
+// Legacy Boat / Pojav GLFW symbols
 typedef void (*glfw_set_window_ptr_t)(ANativeWindow* win, int w, int h);
 typedef void (*glfw_cursor_pos_t)(double x, double y);
 typedef void (*glfw_mouse_btn_t)(int button, int action, int mods);
 typedef void (*glfw_key_event_t)(int key, int scancode, int action, int mods);
 
+// Modern MojoLauncher / DNBootstrap GLFW JNI symbols
+typedef jboolean (*dnb_glfw_init_t)(JNIEnv* env, jclass clazz);
+typedef void (*dnb_surface_created_t)(JNIEnv* env, jclass clazz, jobject surface);
+typedef void (*dnb_surface_updated_t)(JNIEnv* env, jclass clazz);
+typedef void (*dnb_surface_destroyed_t)(JNIEnv* env, jclass clazz);
+typedef void (*dnb_mouse_pos_t)(JNIEnv* env, jclass clazz, jdouble x, jdouble y);
+typedef void (*dnb_mouse_btn_t)(JNIEnv* env, jclass clazz, jint button, jint action, jint mods);
+typedef void (*dnb_key_event_t)(JNIEnv* env, jclass clazz, jint key, jint scancode, jint action, jint mods);
+
 static glfw_set_window_ptr_t p_set_window = nullptr;
 static glfw_cursor_pos_t p_cursor_pos = nullptr;
 static glfw_mouse_btn_t p_mouse_btn = nullptr;
 static glfw_key_event_t p_key_event = nullptr;
+
+static dnb_glfw_init_t p_dnb_init = nullptr;
+static dnb_surface_created_t p_dnb_surface_created = nullptr;
+static dnb_surface_updated_t p_dnb_surface_updated = nullptr;
+static dnb_surface_destroyed_t p_dnb_surface_destroyed = nullptr;
+static dnb_mouse_pos_t p_dnb_mouse_pos = nullptr;
+static dnb_mouse_btn_t p_dnb_mouse_btn = nullptr;
+static dnb_key_event_t p_dnb_key_event = nullptr;
+static bool g_dnb_initialized = false;
 
 static void sendLogToKotlin(const char* msg) {
     ALOGI("%s", msg);
@@ -61,7 +82,7 @@ static void sendLogToKotlin(const char* msg) {
             attached = true;
         }
     }
-    if (env) {
+    if (env && g_callback_obj && g_on_native_log_method) {
         jstring jmsg = env->NewStringUTF(msg);
         if (jmsg) {
             env->CallVoidMethod(g_callback_obj, g_on_native_log_method, jmsg);
@@ -129,13 +150,15 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeRegisterCallback(JNIEnv* e
     if (g_callback_obj) {
         env->DeleteGlobalRef(g_callback_obj);
         g_callback_obj = nullptr;
+        g_on_native_log_method = nullptr;
     }
     if (callback) {
         g_callback_obj = env->NewGlobalRef(callback);
         jclass cls = env->GetObjectClass(callback);
         g_on_native_log_method = env->GetMethodID(cls, "onNativeLog", "(Ljava/lang/String;)V");
+        env->DeleteLocalRef(cls);
+        startStdioRedirect();
     }
-    startStdioRedirect();
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -144,18 +167,35 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeSetSurface(JNIEnv* env, jo
         ANativeWindow_release(g_window);
         g_window = nullptr;
     }
+    if (g_surface_global) {
+        env->DeleteGlobalRef(g_surface_global);
+        g_surface_global = nullptr;
+    }
+
     if (surface != nullptr) {
+        g_surface_global = env->NewGlobalRef(surface);
         g_window = ANativeWindow_fromSurface(env, surface);
         g_window_width = width > 0 ? width : 1280;
         g_window_height = height > 0 ? height : 720;
-        ANativeWindow_setBuffersGeometry(g_window, g_window_width, g_window_height, WINDOW_FORMAT_RGBA_8888);
+        if (g_window) {
+            ANativeWindow_setBuffersGeometry(g_window, g_window_width, g_window_height, WINDOW_FORMAT_RGBA_8888);
+        }
 
         char buf[160];
         snprintf(buf, sizeof(buf), "[NativeJNI] ANativeWindow bound (%dx%d)", g_window_width, g_window_height);
         sendLogToKotlin(buf);
 
-        if (p_set_window) {
+        if (p_dnb_surface_created) {
+            p_dnb_surface_created(env, nullptr, g_surface_global);
+            if (p_dnb_surface_updated) {
+                p_dnb_surface_updated(env, nullptr);
+            }
+        } else if (p_set_window && g_window) {
             p_set_window(g_window, g_window_width, g_window_height);
+        }
+    } else {
+        if (p_dnb_surface_destroyed) {
+            p_dnb_surface_destroyed(env, nullptr);
         }
     }
 }
@@ -188,8 +228,8 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeLoadRendererAndGlfw(
             sendLogToKotlin(buf);
             ok = true;
         } else {
-            char buf[256];
-            snprintf(buf, sizeof(buf), "[NativeJNI] Renderer note: %s", dlerror());
+            char buf[320];
+            snprintf(buf, sizeof(buf), "[NativeJNI] Renderer dlopen error: %s", dlerror());
             sendLogToKotlin(buf);
         }
     }
@@ -197,15 +237,44 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeLoadRendererAndGlfw(
     if (glfwPath && strlen(glfwPath) > 0) {
         void* glfwHandle = dlopen(glfwPath, RTLD_NOW | RTLD_GLOBAL);
         if (glfwHandle) {
+            // 1. Check MojoLauncher / DNBootstrap GLFW JNI exports
+            p_dnb_init = (dnb_glfw_init_t)dlsym(glfwHandle, "Java_git_artdeell_dnbootstrap_glfw_GLFW_initialize");
+            p_dnb_surface_created = (dnb_surface_created_t)dlsym(glfwHandle, "Java_git_artdeell_dnbootstrap_glfw_GLFW_nativeSurfaceCreated");
+            p_dnb_surface_updated = (dnb_surface_updated_t)dlsym(glfwHandle, "Java_git_artdeell_dnbootstrap_glfw_GLFW_nativeSurfaceUpdated");
+            p_dnb_surface_destroyed = (dnb_surface_destroyed_t)dlsym(glfwHandle, "Java_git_artdeell_dnbootstrap_glfw_GLFW_nativeSurfaceDestroyed");
+            p_dnb_mouse_pos = (dnb_mouse_pos_t)dlsym(glfwHandle, "Java_git_artdeell_dnbootstrap_glfw_GLFW_sendMousePosition0__DD");
+            p_dnb_mouse_btn = (dnb_mouse_btn_t)dlsym(glfwHandle, "Java_git_artdeell_dnbootstrap_glfw_GLFW_sendMouseEvent");
+            p_dnb_key_event = (dnb_key_event_t)dlsym(glfwHandle, "Java_git_artdeell_dnbootstrap_glfw_GLFW_sendKeyEvent");
+
+            // 2. Check Legacy Boat / Pojav exports as fallback
             p_set_window = (glfw_set_window_ptr_t)dlsym(glfwHandle, "boatSetNativeWindow");
             if (!p_set_window) p_set_window = (glfw_set_window_ptr_t)dlsym(glfwHandle, "pojavSetNativeWindow");
             p_cursor_pos = (glfw_cursor_pos_t)dlsym(glfwHandle, "boatCursorPos");
             p_mouse_btn = (glfw_mouse_btn_t)dlsym(glfwHandle, "boatMouseButton");
             p_key_event = (glfw_key_event_t)dlsym(glfwHandle, "boatKeyEvent");
-            sendLogToKotlin("[NativeJNI] LWJGL/GLFW Android Bridge bound!");
-            if (g_window && p_set_window) {
-                p_set_window(g_window, g_window_width, g_window_height);
+
+            if (p_dnb_surface_created) {
+                if (p_dnb_init && !g_dnb_initialized) {
+                    p_dnb_init(env, nullptr);
+                    g_dnb_initialized = true;
+                }
+                sendLogToKotlin("[NativeJNI] Mojo/DNBootstrap GLFW Bridge bound!");
+                if (g_surface_global) {
+                    p_dnb_surface_created(env, nullptr, g_surface_global);
+                    if (p_dnb_surface_updated) {
+                        p_dnb_surface_updated(env, nullptr);
+                    }
+                }
+            } else {
+                sendLogToKotlin("[NativeJNI] Legacy Boat/Pojav GLFW Bridge bound!");
+                if (g_window && p_set_window) {
+                    p_set_window(g_window, g_window_width, g_window_height);
+                }
             }
+        } else {
+            char buf[360];
+            snprintf(buf, sizeof(buf), "[NativeJNI] GLFW dlopen error: %s", dlerror());
+            sendLogToKotlin(buf);
         }
     }
 
@@ -218,21 +287,27 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_aether_launcher_jni_AetherNativeBridge_nativeSendCursorPos(JNIEnv* env, jobject thiz, jdouble x, jdouble y) {
     g_cursor_x = x;
     g_cursor_y = y;
-    if (p_cursor_pos) {
+    if (p_dnb_mouse_pos) {
+        p_dnb_mouse_pos(env, nullptr, x, y);
+    } else if (p_cursor_pos) {
         p_cursor_pos(x, y);
     }
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_aether_launcher_jni_AetherNativeBridge_nativeSendMouseButton(JNIEnv* env, jobject thiz, jint button, jboolean isDown) {
-    if (p_mouse_btn) {
+    if (p_dnb_mouse_btn) {
+        p_dnb_mouse_btn(env, nullptr, button, isDown ? 1 : 0, 0);
+    } else if (p_mouse_btn) {
         p_mouse_btn(button, isDown ? 1 : 0, 0);
     }
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_aether_launcher_jni_AetherNativeBridge_nativeSendKeyEvent(JNIEnv* env, jobject thiz, jint glfwKeyCode, jint scancode, jboolean isDown) {
-    if (p_key_event) {
+    if (p_dnb_key_event) {
+        p_dnb_key_event(env, nullptr, glfwKeyCode, scancode, isDown ? 1 : 0, 0);
+    } else if (p_key_event) {
         p_key_event(glfwKeyCode, scancode, isDown ? 1 : 0, 0);
     }
 }

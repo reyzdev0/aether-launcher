@@ -1,0 +1,16 @@
+PANDUAN PENEMPATAN FILE NATIVE (.so) DI AETHER LAUNCHER
+========================================================
+
+Status Saat Ini:
+- app/src/main/jniLibs/arm64-v8a/libglfw.so -> SUDAH TERPASANG
+- app/src/main/jniLibs/armeabi-v7a/libglfw.so -> SUDAH TERPASANG
+
+Tambahan Wajib dari MojoLauncher:
+- Karena libglfw.so dari MojoLauncher bergantung pada libmojoexec.so,
+  taruh juga file libmojoexec.so ke dalam:
+  1. app/src/main/jniLibs/arm64-v8a/libmojoexec.so (64-bit)
+  2. app/src/main/jniLibs/armeabi-v7a/libmojoexec.so (32-bit, opsional)
+
+Catatan:
+- Jika libmojoexec.so belum sempat ditaruh manual, Aether Launcher akan
+  otomatis mengunduhnya dari GitHub MojoLauncher saat tombol Launch ditekan.
