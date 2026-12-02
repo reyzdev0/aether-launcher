@@ -287,7 +287,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun importNativeSoBundle(uri: Uri) {
         if (_uiState.value.isBusy) return
         val context = getApplication<Application>().applicationContext
-        val fileName = queryDisplayName(context, uri) ?: "native_bundle.zip"
+        var fileName = "native_bundle.zip"
+        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (nameIndex >= 0 && cursor.moveToFirst()) {
+                fileName = cursor.getString(nameIndex) ?: fileName
+            }
+        }
         activeJob = viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, statusText = "Importing Native .so Libraries...") }
             val mgr = com.aether.launcher.core.NativeRendererManager(paths)
