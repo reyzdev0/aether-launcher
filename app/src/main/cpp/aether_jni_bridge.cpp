@@ -73,6 +73,7 @@ static dnb_surface_destroyed_t p_dnb_surface_destroyed = nullptr;
 static dnb_mouse_pos_t p_dnb_mouse_pos = nullptr;
 static dnb_mouse_btn_t p_dnb_mouse_btn = nullptr;
 static dnb_key_event_t p_dnb_key_event = nullptr;
+static jclass g_dnb_glfw_class = nullptr;
 static bool g_dnb_initialized = false;
 
 static void writePersistentLog(const char* msg) {
@@ -222,17 +223,17 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeSetSurface(JNIEnv* env, jo
         snprintf(buf, sizeof(buf), "[NativeJNI] ANativeWindow bound (%dx%d)", g_window_width, g_window_height);
         sendLogToKotlin(buf);
 
-        if (p_dnb_surface_created && g_dnb_initialized) {
-            p_dnb_surface_created(env, nullptr, g_surface_global);
+        if (p_dnb_surface_created && g_dnb_initialized && g_dnb_glfw_class) {
+            p_dnb_surface_created(env, g_dnb_glfw_class, g_surface_global);
             if (p_dnb_surface_updated) {
-                p_dnb_surface_updated(env, nullptr);
+                p_dnb_surface_updated(env, g_dnb_glfw_class);
             }
         } else if (p_set_window && g_window) {
             p_set_window(g_window, g_window_width, g_window_height);
         }
     } else {
-        if (p_dnb_surface_destroyed && g_dnb_initialized) {
-            p_dnb_surface_destroyed(env, nullptr);
+        if (p_dnb_surface_destroyed && g_dnb_initialized && g_dnb_glfw_class) {
+            p_dnb_surface_destroyed(env, g_dnb_glfw_class);
         }
     }
 }
@@ -291,16 +292,29 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeLoadRendererAndGlfw(
             p_key_event = (glfw_key_event_t)dlsym(glfwHandle, "boatKeyEvent");
 
             if (p_dnb_surface_created) {
-                if (p_dnb_init && !g_dnb_initialized) {
-                    sendLogToKotlin("[NativeJNI] Initializing Mojo/DNBootstrap GLFW...");
-                    p_dnb_init(env, nullptr);
-                    g_dnb_initialized = true;
+                if (!g_dnb_glfw_class) {
+                    jclass localCls = env->FindClass("git/artdeell/dnbootstrap/glfw/GLFW");
+                    if (localCls) {
+                        g_dnb_glfw_class = (jclass)env->NewGlobalRef(localCls);
+                        env->DeleteLocalRef(localCls);
+                    } else {
+                        env->ExceptionClear();
+                        sendLogToKotlin("[NativeJNI] ERROR: git/artdeell/dnbootstrap/glfw/GLFW class not found!");
+                    }
+                }
+                if (p_dnb_init && !g_dnb_initialized && g_dnb_glfw_class) {
+                    sendLogToKotlin("[NativeJNI] Initializing Mojo/DNBootstrap GLFW with valid jclass...");
+                    jboolean initOk = p_dnb_init(env, g_dnb_glfw_class);
+                    g_dnb_initialized = (initOk == JNI_TRUE);
+                    char initBuf[128];
+                    snprintf(initBuf, sizeof(initBuf), "[NativeJNI] Mojo GLFW_initialize returned: %d", (int)initOk);
+                    sendLogToKotlin(initBuf);
                 }
                 sendLogToKotlin("[NativeJNI] Mojo/DNBootstrap GLFW Bridge bound!");
-                if (g_surface_global) {
-                    p_dnb_surface_created(env, nullptr, g_surface_global);
+                if (g_surface_global && g_dnb_glfw_class && g_dnb_initialized) {
+                    p_dnb_surface_created(env, g_dnb_glfw_class, g_surface_global);
                     if (p_dnb_surface_updated) {
-                        p_dnb_surface_updated(env, nullptr);
+                        p_dnb_surface_updated(env, g_dnb_glfw_class);
                     }
                 }
             } else {
@@ -325,8 +339,8 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_aether_launcher_jni_AetherNativeBridge_nativeSendCursorPos(JNIEnv* env, jobject thiz, jdouble x, jdouble y) {
     g_cursor_x = x;
     g_cursor_y = y;
-    if (p_dnb_mouse_pos && g_dnb_initialized) {
-        p_dnb_mouse_pos(env, nullptr, x, y);
+    if (p_dnb_mouse_pos && g_dnb_initialized && g_dnb_glfw_class) {
+        p_dnb_mouse_pos(env, g_dnb_glfw_class, x, y);
     } else if (p_cursor_pos) {
         p_cursor_pos(x, y);
     }
@@ -334,8 +348,8 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeSendCursorPos(JNIEnv* env,
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_aether_launcher_jni_AetherNativeBridge_nativeSendMouseButton(JNIEnv* env, jobject thiz, jint button, jboolean isDown) {
-    if (p_dnb_mouse_btn && g_dnb_initialized) {
-        p_dnb_mouse_btn(env, nullptr, button, isDown ? 1 : 0, 0);
+    if (p_dnb_mouse_btn && g_dnb_initialized && g_dnb_glfw_class) {
+        p_dnb_mouse_btn(env, g_dnb_glfw_class, button, isDown ? 1 : 0, 0);
     } else if (p_mouse_btn) {
         p_mouse_btn(button, isDown ? 1 : 0, 0);
     }
@@ -343,8 +357,8 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeSendMouseButton(JNIEnv* en
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_aether_launcher_jni_AetherNativeBridge_nativeSendKeyEvent(JNIEnv* env, jobject thiz, jint glfwKeyCode, jint scancode, jboolean isDown) {
-    if (p_dnb_key_event && g_dnb_initialized) {
-        p_dnb_key_event(env, nullptr, glfwKeyCode, scancode, isDown ? 1 : 0, 0);
+    if (p_dnb_key_event && g_dnb_initialized && g_dnb_glfw_class) {
+        p_dnb_key_event(env, g_dnb_glfw_class, glfwKeyCode, scancode, isDown ? 1 : 0, 0);
     } else if (p_key_event) {
         p_key_event(glfwKeyCode, scancode, isDown ? 1 : 0, 0);
     }
