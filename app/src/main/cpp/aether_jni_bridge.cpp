@@ -6,6 +6,7 @@
 #include <GLES3/gl3.h>
 #include <dlfcn.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #include <string>
 #include <vector>
@@ -28,6 +29,8 @@ static jobject g_callback_obj = nullptr;
 static jmethodID g_on_native_log_method = nullptr;
 static bool g_stdio_redirected = false;
 static int g_pipe_fd[2] = {-1, -1};
+static FILE* g_persistent_log_fp = nullptr;
+static pthread_mutex_t g_log_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 typedef int (*JLI_Launch_func)(
     int argc, char ** argv,
@@ -72,8 +75,18 @@ static dnb_mouse_btn_t p_dnb_mouse_btn = nullptr;
 static dnb_key_event_t p_dnb_key_event = nullptr;
 static bool g_dnb_initialized = false;
 
+static void writePersistentLog(const char* msg) {
+    pthread_mutex_lock(&g_log_mutex);
+    if (g_persistent_log_fp) {
+        fprintf(g_persistent_log_fp, "%s\n", msg);
+        fflush(g_persistent_log_fp);
+    }
+    pthread_mutex_unlock(&g_log_mutex);
+}
+
 static void sendLogToKotlin(const char* msg) {
     ALOGI("%s", msg);
+    writePersistentLog(msg);
     if (!g_jvm || !g_callback_obj || !g_on_native_log_method) return;
     JNIEnv* env = nullptr;
     bool attached = false;
@@ -146,6 +159,30 @@ extern "C" __attribute__((visibility("default"))) int aetherGetWindowHeight() {
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_com_aether_launcher_jni_AetherNativeBridge_nativeInitLogFile(JNIEnv* env, jobject thiz, jstring jLogPath) {
+    const char* path = env->GetStringUTFChars(jLogPath, nullptr);
+    pthread_mutex_lock(&g_log_mutex);
+    if (g_persistent_log_fp) {
+        fclose(g_persistent_log_fp);
+        g_persistent_log_fp = nullptr;
+    }
+    if (path && strlen(path) > 0) {
+        g_persistent_log_fp = fopen(path, "w");
+    }
+    pthread_mutex_unlock(&g_log_mutex);
+    env->ReleaseStringUTFChars(jLogPath, path);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_aether_launcher_jni_AetherNativeBridge_nativeChdir(JNIEnv* env, jobject thiz, jstring jDir) {
+    const char* dir = env->GetStringUTFChars(jDir, nullptr);
+    if (dir && strlen(dir) > 0) {
+        chdir(dir);
+    }
+    env->ReleaseStringUTFChars(jDir, dir);
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_com_aether_launcher_jni_AetherNativeBridge_nativeRegisterCallback(JNIEnv* env, jobject thiz, jobject callback) {
     if (g_callback_obj) {
         env->DeleteGlobalRef(g_callback_obj);
@@ -185,7 +222,7 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeSetSurface(JNIEnv* env, jo
         snprintf(buf, sizeof(buf), "[NativeJNI] ANativeWindow bound (%dx%d)", g_window_width, g_window_height);
         sendLogToKotlin(buf);
 
-        if (p_dnb_surface_created) {
+        if (p_dnb_surface_created && g_dnb_initialized) {
             p_dnb_surface_created(env, nullptr, g_surface_global);
             if (p_dnb_surface_updated) {
                 p_dnb_surface_updated(env, nullptr);
@@ -194,7 +231,7 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeSetSurface(JNIEnv* env, jo
             p_set_window(g_window, g_window_width, g_window_height);
         }
     } else {
-        if (p_dnb_surface_destroyed) {
+        if (p_dnb_surface_destroyed && g_dnb_initialized) {
             p_dnb_surface_destroyed(env, nullptr);
         }
     }
@@ -221,6 +258,7 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeLoadRendererAndGlfw(
 
     bool ok = false;
     if (rendererPath && strlen(rendererPath) > 0) {
+        sendLogToKotlin("[NativeJNI] Calling dlopen on Renderer...");
         void* rendererHandle = dlopen(rendererPath, RTLD_NOW | RTLD_GLOBAL);
         if (rendererHandle) {
             char buf[256];
@@ -228,16 +266,16 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeLoadRendererAndGlfw(
             sendLogToKotlin(buf);
             ok = true;
         } else {
-            char buf[320];
+            char buf[360];
             snprintf(buf, sizeof(buf), "[NativeJNI] Renderer dlopen error: %s", dlerror());
             sendLogToKotlin(buf);
         }
     }
 
     if (glfwPath && strlen(glfwPath) > 0) {
+        sendLogToKotlin("[NativeJNI] Calling dlopen on GLFW bridge...");
         void* glfwHandle = dlopen(glfwPath, RTLD_NOW | RTLD_GLOBAL);
         if (glfwHandle) {
-            // 1. Check MojoLauncher / DNBootstrap GLFW JNI exports
             p_dnb_init = (dnb_glfw_init_t)dlsym(glfwHandle, "Java_git_artdeell_dnbootstrap_glfw_GLFW_initialize");
             p_dnb_surface_created = (dnb_surface_created_t)dlsym(glfwHandle, "Java_git_artdeell_dnbootstrap_glfw_GLFW_nativeSurfaceCreated");
             p_dnb_surface_updated = (dnb_surface_updated_t)dlsym(glfwHandle, "Java_git_artdeell_dnbootstrap_glfw_GLFW_nativeSurfaceUpdated");
@@ -246,7 +284,6 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeLoadRendererAndGlfw(
             p_dnb_mouse_btn = (dnb_mouse_btn_t)dlsym(glfwHandle, "Java_git_artdeell_dnbootstrap_glfw_GLFW_sendMouseEvent");
             p_dnb_key_event = (dnb_key_event_t)dlsym(glfwHandle, "Java_git_artdeell_dnbootstrap_glfw_GLFW_sendKeyEvent");
 
-            // 2. Check Legacy Boat / Pojav exports as fallback
             p_set_window = (glfw_set_window_ptr_t)dlsym(glfwHandle, "boatSetNativeWindow");
             if (!p_set_window) p_set_window = (glfw_set_window_ptr_t)dlsym(glfwHandle, "pojavSetNativeWindow");
             p_cursor_pos = (glfw_cursor_pos_t)dlsym(glfwHandle, "boatCursorPos");
@@ -255,6 +292,7 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeLoadRendererAndGlfw(
 
             if (p_dnb_surface_created) {
                 if (p_dnb_init && !g_dnb_initialized) {
+                    sendLogToKotlin("[NativeJNI] Initializing Mojo/DNBootstrap GLFW...");
                     p_dnb_init(env, nullptr);
                     g_dnb_initialized = true;
                 }
@@ -287,7 +325,7 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_aether_launcher_jni_AetherNativeBridge_nativeSendCursorPos(JNIEnv* env, jobject thiz, jdouble x, jdouble y) {
     g_cursor_x = x;
     g_cursor_y = y;
-    if (p_dnb_mouse_pos) {
+    if (p_dnb_mouse_pos && g_dnb_initialized) {
         p_dnb_mouse_pos(env, nullptr, x, y);
     } else if (p_cursor_pos) {
         p_cursor_pos(x, y);
@@ -296,7 +334,7 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeSendCursorPos(JNIEnv* env,
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_aether_launcher_jni_AetherNativeBridge_nativeSendMouseButton(JNIEnv* env, jobject thiz, jint button, jboolean isDown) {
-    if (p_dnb_mouse_btn) {
+    if (p_dnb_mouse_btn && g_dnb_initialized) {
         p_dnb_mouse_btn(env, nullptr, button, isDown ? 1 : 0, 0);
     } else if (p_mouse_btn) {
         p_mouse_btn(button, isDown ? 1 : 0, 0);
@@ -305,7 +343,7 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeSendMouseButton(JNIEnv* en
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_aether_launcher_jni_AetherNativeBridge_nativeSendKeyEvent(JNIEnv* env, jobject thiz, jint glfwKeyCode, jint scancode, jboolean isDown) {
-    if (p_dnb_key_event) {
+    if (p_dnb_key_event && g_dnb_initialized) {
         p_dnb_key_event(env, nullptr, glfwKeyCode, scancode, isDown ? 1 : 0, 0);
     } else if (p_key_event) {
         p_key_event(glfwKeyCode, scancode, isDown ? 1 : 0, 0);
@@ -321,6 +359,7 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeLaunchJli(
 ) {
     startStdioRedirect();
     const char* libJliPath = env->GetStringUTFChars(jLibJliPath, nullptr);
+    sendLogToKotlin("[NativeJNI] Calling dlopen on libjli.so...");
     void* jliHandle = dlopen(libJliPath, RTLD_NOW | RTLD_GLOBAL);
     if (!jliHandle) {
         char errBuf[360];

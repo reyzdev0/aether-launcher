@@ -42,6 +42,17 @@ import com.aether.launcher.viewmodel.LauncherViewModel
 
 @Composable
 fun LauncherScreen(viewModel: LauncherViewModel) {
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                viewModel.loadLastGameBootLog()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val state by viewModel.uiState.collectAsState()
     var showAccountDialog by remember { mutableStateOf(false) }
 

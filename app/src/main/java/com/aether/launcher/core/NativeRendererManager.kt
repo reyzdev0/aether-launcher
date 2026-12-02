@@ -92,20 +92,13 @@ class NativeRendererManager(private val paths: AetherPaths) {
 
         ensureGlfwAliases()
 
-        val targetMojoExecSo = File(nativeDir, "libmojoexec.so")
-        val glfwNeedsMojoExec = targetGlfwSo.exists() && try {
-            String(targetGlfwSo.readBytes(), Charsets.ISO_8859_1).contains("libmojoexec.so")
-        } catch (_: Exception) { false }
-
         val needRenderer = !targetRendererSo.exists() || targetRendererSo.length() < 1024L
         val needGlfw = !targetGlfwSo.exists() || targetGlfwSo.length() < 1024L
-        val needMojoExec = glfwNeedsMojoExec && (!targetMojoExecSo.exists() || targetMojoExecSo.length() < 1024L)
 
-        if (needRenderer || needGlfw || needMojoExec) {
+        if (needRenderer || needGlfw) {
             val missingList = buildList {
                 if (needRenderer) add(renderer.soName)
                 if (needGlfw) add("libglfw.so")
-                if (needMojoExec) add("libmojoexec.so")
             }.joinToString(" + ")
             onLog("[NativeLibs] Searching missing native libraries ($missingList) from open-source launcher releases...")
             extractNativeLibsFromGithubApkReleases(

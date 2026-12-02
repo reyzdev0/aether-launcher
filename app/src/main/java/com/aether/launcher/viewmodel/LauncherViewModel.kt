@@ -333,6 +333,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(config = newConfig) }
     }
 
+    fun loadLastGameBootLog() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val bootLog = java.io.File(paths.logsDir, "last_game_boot.log")
+            if (bootLog.exists() && bootLog.length() > 0L) {
+                val lines = bootLog.readLines().takeLast(60)
+                if (lines.isNotEmpty()) {
+                    _uiState.update { state ->
+                        val merged = (state.consoleLogs + listOf("--- LAST IN-GAME BOOT LOG ---") + lines).takeLast(80)
+                        state.copy(consoleLogs = merged)
+                    }
+                }
+            }
+        }
+    }
+
     fun refreshInstalledNativeLibs() {
         viewModelScope.launch(Dispatchers.IO) {
             val mgr = com.aether.launcher.core.NativeRendererManager(paths)

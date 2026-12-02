@@ -85,9 +85,6 @@ class GameActivity : ComponentActivity() {
                     onProcessStarted = { proc -> gameProcess = proc },
                     onExitGame = {
                         try {
-                            if (AetherNativeBridge.isNativeLoaded) {
-                                AetherNativeBridge.nativeRegisterCallback(null)
-                            }
                             gameProcess?.destroy()
                         } catch (_: Exception) {
                         }
@@ -137,9 +134,18 @@ private fun GameRuntimeScreen(
     var surfaceReady by remember { mutableStateOf(false) }
     var processExitCode by remember { mutableStateOf<Int?>(null) }
 
+    val bootLogFile = remember {
+        paths.logsDir.mkdirs()
+        File(paths.logsDir, "last_game_boot.log")
+    }
+
     fun pushLog(msg: String) {
         if (gameLogs.size > 120) gameLogs.removeAt(0)
         gameLogs.add(msg)
+        try {
+            bootLogFile.appendText(msg + "\n")
+        } catch (_: Exception) {
+        }
     }
 
     fun dispatchKeyInput(keyCode: String, isDown: Boolean) {
@@ -182,7 +188,10 @@ private fun GameRuntimeScreen(
         if (!surfaceReady) return@LaunchedEffect
         withContext(Dispatchers.IO) {
             try {
+                bootLogFile.writeText("=== AETHER GAME BOOT SESSION ===\n")
                 if (AetherNativeBridge.isNativeLoaded) {
+                    AetherNativeBridge.nativeInitLogFile(bootLogFile.absolutePath)
+                    AetherNativeBridge.nativeChdir(paths.minecraftDir.absolutePath)
                     AetherNativeBridge.nativeRegisterCallback(object : AetherNativeBridge.NativeLogCallback {
                         override fun onNativeLog(message: String) {
                             scope.launch(Dispatchers.Main) { pushLog(message) }
@@ -211,23 +220,11 @@ private fun GameRuntimeScreen(
                     }
                     AetherNativeBridge.nativeSetEnv("AETHER_NATIVE_DIR", nativeMgr.nativeDir.absolutePath)
 
-                    // Preload C++, shader, and Mojo/Pojav exec dependencies before loading libglfw.so
-                    listOf(
-                        "libc++_shared.so",
-                        "libbytehook.so",
-                        "libshaderc.so",
-                        "libspirv-cross-c-shared.so",
-                        "libmojoexec.so",
-                        "libpojavexec.so"
-                    ).forEach { depName ->
+                    // Preload common C++ / shader dependencies if present in internal nativeDir
+                    listOf("libc++_shared.so", "libbytehook.so", "libshaderc.so", "libspirv-cross-c-shared.so").forEach { depName ->
                         val depFile = File(nativeMgr.nativeDir, depName)
                         if (depFile.exists()) {
-                            try {
-                                System.load(depFile.absolutePath)
-                                pushLog("[NativeJNI] Preloaded dependency: $depName")
-                            } catch (t: Throwable) {
-                                pushLog("[NativeJNI] Dependency load note ($depName): ${t.message}")
-                            }
+                            try { System.load(depFile.absolutePath) } catch (_: Throwable) {}
                         }
                     }
 
@@ -254,7 +251,16 @@ private fun GameRuntimeScreen(
                     return@withContext
                 }
 
+                // Preload core JRE libraries (libjvm.so, libjava.so, etc.) so libjli.so resolves all symbols cleanly
+                listOf("lib/server/libjvm.so", "lib/client/libjvm.so", "lib/libverify.so", "lib/libjava.so", "lib/libnet.so", "lib/libnio.so").forEach { rel ->
+                    val f = File(runtimeDir, rel)
+                    if (f.exists()) {
+                        try { System.load(f.absolutePath) } catch (_: Throwable) {}
+                    }
+                }
+
                 // Change native working directory to minecraftDir before JLI_Launch
+                AetherNativeBridge.nativeChdir(paths.minecraftDir.absolutePath)
                 AetherNativeBridge.nativeSetEnv("user.dir", paths.minecraftDir.absolutePath)
                 pushLog("[JVM-JNI] Starting Minecraft via in-process JLI_Launch (${libJli.name})...")
                 val jliArgs = (listOf(javaBin.absolutePath) + spec.jvmCommand).toTypedArray()

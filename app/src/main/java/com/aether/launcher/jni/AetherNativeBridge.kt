@@ -19,6 +19,8 @@ object AetherNativeBridge {
         fun onNativeLog(message: String)
     }
 
+    external fun nativeInitLogFile(logPath: String)
+    external fun nativeChdir(dir: String)
     external fun nativeRegisterCallback(callback: NativeLogCallback?)
     external fun nativeSetSurface(surface: Surface?, width: Int, height: Int)
     external fun nativeSetEnv(key: String, value: String)
