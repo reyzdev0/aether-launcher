@@ -224,8 +224,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(config = newConfig) }
     }
 
-    fun refreshInstalledRuntimes()
-        refreshInstalledNativeLibs() {
+    fun refreshInstalledNativeLibs() {
+        val mgr = com.aether.launcher.core.NativeRendererManager(paths)
+        val files = mgr.getInstalledNativeSoNames()
+        _uiState.update { it.copy(installedNativeSoFiles = files) }
+    }
+
+    fun refreshInstalledRuntimes() {
         val readySet = JavaRuntimeOption.entries.filter { paths.isRuntimeInstalled(it) }.toSet()
         _uiState.update { it.copy(installedRuntimes = readySet) }
     }
