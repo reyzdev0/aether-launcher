@@ -207,6 +207,15 @@ private fun GameRuntimeScreen(
                         AetherNativeBridge.nativeSetEnv(k, v)
                     }
                     AetherNativeBridge.nativeSetEnv("AETHER_NATIVE_DIR", nativeMgr.nativeDir.absolutePath)
+
+                    // Preload common C++ / shader dependencies if present in internal nativeDir
+                    listOf("libc++_shared.so", "libbytehook.so", "libshaderc.so", "libspirv-cross-c-shared.so").forEach { depName ->
+                        val depFile = File(nativeMgr.nativeDir, depName)
+                        if (depFile.exists()) {
+                            try { System.load(depFile.absolutePath) } catch (_: Throwable) {}
+                        }
+                    }
+
                     AetherNativeBridge.nativeLoadRendererAndGlfw(
                         rendererPath = bundle.rendererSo.absolutePath,
                         glfwShimPath = bundle.glfwShimSo.absolutePath
@@ -219,6 +228,14 @@ private fun GameRuntimeScreen(
                 }
                 if (!libJli.exists()) {
                     pushLog("[Error] libjli.so not found in ${runtimeDir.absolutePath}. Please re-download JRE in Settings.")
+                    return@withContext
+                }
+
+                // Guard against legacy Desktop Linux glibc JRE (libdl.so.2)
+                val jliHeaderScan = String(libJli.readBytes(), Charsets.ISO_8859_1)
+                if (jliHeaderScan.contains("libdl.so.2") || jliHeaderScan.contains("libc.so.6")) {
+                    pushLog("[Error] Installed ${initialConfig.javaRuntime.label} is Desktop Linux glibc (needs libdl.so.2), incompatible with Android!")
+                    pushLog("[Fix] Go to Settings & JRE -> tap 'Reinstall' on ${initialConfig.javaRuntime.label} to download the Android OpenJDK build.")
                     return@withContext
                 }
 

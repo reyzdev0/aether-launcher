@@ -23,7 +23,31 @@ class NativeRendererManager(private val paths: AetherPaths) {
         .build()
 
     val nativeDir: File
-        get() = File(paths.rootDir, "native").apply { mkdirs() }
+        get() = paths.internalNativeDir.apply {
+            mkdirs()
+            // Migrate any .so files from legacy external storage path into internal executable storage
+            val legacyExternal = File(paths.rootDir, "native")
+            if (legacyExternal.exists() && legacyExternal.isDirectory) {
+                legacyExternal.listFiles()?.forEach { f ->
+                    if (f.isFile && f.name.endsWith(".so")) {
+                        val dest = File(this, f.name)
+                        if (!dest.exists() || dest.length() != f.length()) {
+                            f.copyTo(dest, overwrite = true)
+                            dest.setExecutable(true, false)
+                            dest.setReadable(true, false)
+                        }
+                    }
+                }
+            }
+        }
+
+    fun getInstalledNativeSoNames(): List<String> {
+        return nativeDir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".so") }
+            ?.map { it.name }
+            ?.sorted()
+            ?: emptyList()
+    }
 
     data class NativeBundleStatus(
         val rendererSo: File,

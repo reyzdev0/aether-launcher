@@ -35,6 +35,7 @@ data class LauncherUiState(
     val installedVersionIds: Set<String> = emptySet(),
     val partialVersionIds: Set<String> = emptySet(),
     val installedRuntimes: Set<JavaRuntimeOption> = emptySet(),
+    val installedNativeSoFiles: List<String> = emptyList(),
     val isLoadingVersions: Boolean = false,
     val showSnapshots: Boolean = false,
     val versionSearchQuery: String = "",
@@ -51,9 +52,9 @@ data class LauncherUiState(
     val isLoadingFabric: Boolean = false,
     val installedMods: List<ModItem> = emptyList(),
     val announcement: UpdateAnnouncement = UpdateAnnouncement(
-        versionCode = 15,
-        versionName = "v0.4.1",
-        title = "Fix JVM error=2 (Direct JLI_Launch) & Auto ARM64 .so Extractor",
+        versionCode = 16,
+        versionName = "v0.4.2",
+        title = "Android 9+ Internal Native Namespace & Pure Android OpenJDK Fix",
         date = "Dec 2026",
         highlights = listOf(
             "Fix HTTP 404 Download JRE: Resolusi otomatis rilis ARM64 terbaru via GitHub Releases API + mirror cadangan.",
@@ -103,6 +104,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             appendLog("[Core] Initialized folders: ${created.joinToString()}")
         }
         refreshInstalledRuntimes()
+        refreshInstalledNativeLibs()
         refreshInstalledVersions()
         refreshModsList()
         loadMojangVersions()
@@ -123,6 +125,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (index == 2) refreshModsList()
         if (index == 1) refreshInstalledVersions()
         if (index == 3) refreshInstalledRuntimes()
+        refreshInstalledNativeLibs()
         _uiState.update { it.copy(activeTab = index) }
     }
 
@@ -221,7 +224,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(config = newConfig) }
     }
 
-    fun refreshInstalledRuntimes() {
+    fun refreshInstalledRuntimes()
+        refreshInstalledNativeLibs() {
         val readySet = JavaRuntimeOption.entries.filter { paths.isRuntimeInstalled(it) }.toSet()
         _uiState.update { it.copy(installedRuntimes = readySet) }
     }
@@ -259,6 +263,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             res.fold(
                 onSuccess = {
                     refreshInstalledRuntimes()
+        refreshInstalledNativeLibs()
                     _uiState.update {
                         it.copy(
                             isBusy = false,
@@ -306,6 +311,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val res = mgr.importNativeBundleFromUri(context, uri, fileName) { msg ->
                 appendLog(msg)
             }
+            refreshInstalledNativeLibs()
             res.fold(
                 onSuccess = { count ->
                     val statusMsg = if (count > 0) {
@@ -371,6 +377,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             res.fold(
                 onSuccess = {
                     refreshInstalledRuntimes()
+        refreshInstalledNativeLibs()
                     updateJavaRuntime(option)
                     _uiState.update {
                         it.copy(

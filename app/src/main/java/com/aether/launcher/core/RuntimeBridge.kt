@@ -67,7 +67,7 @@ object RuntimeBridge {
         val env = mutableMapOf(
             "HOME" to paths.rootDir.absolutePath,
             "JAVA_HOME" to runtimeFolder.absolutePath,
-            "LD_LIBRARY_PATH" to "${runtimeFolder.absolutePath}/lib:${runtimeFolder.absolutePath}/lib/jli:${paths.rootDir.absolutePath}/native",
+            "LD_LIBRARY_PATH" to "${runtimeFolder.absolutePath}/lib:${runtimeFolder.absolutePath}/lib/jli:${paths.internalNativeDir.absolutePath}",
             "AETHER_RENDERER" to config.renderer.envKey,
             "LIBGL_ES" to "3",
             "AETHER_RES_SCALE" to config.resolutionScale.toString()
@@ -94,7 +94,7 @@ object RuntimeBridge {
         val jvmArgsList = mutableListOf(
             "-Xms${minOf(512, config.ramAllocationMb)}M",
             "-Xmx${config.ramAllocationMb}M",
-            "-Djava.library.path=${paths.rootDir.absolutePath}/native:${runtimeFolder.absolutePath}/lib",
+            "-Djava.library.path=${paths.internalNativeDir.absolutePath}:${runtimeFolder.absolutePath}/lib",
             "-Dorg.lwjgl.opengl.libname=${config.renderer.soName}"
         )
         jvmArgsList.addAll(config.jvmArgs.split(" ").filter { it.isNotBlank() })

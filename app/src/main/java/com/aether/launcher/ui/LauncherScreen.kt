@@ -970,6 +970,21 @@ private fun CompactSettingsAndThemeTab(
                     Spacer(Modifier.width(6.dp))
                     Text(if (state.isBusy) state.statusText else "Import Native Renderer & GLFW (.so / .apk / .zip)", fontSize = 10.sp)
                 }
+                if (state.installedNativeSoFiles.isNotEmpty()) {
+                    Text(
+                        text = "Native .so Ready (${state.installedNativeSoFiles.size}): ${state.installedNativeSoFiles.joinToString(", ")}",
+                        color = secondary,
+                        fontSize = 9.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else {
+                    Text(
+                        text = "Native .so: Belum terpasang (Import APK Pojav/MojoLauncher atau akan auto-ekstrak saat Play)",
+                        color = TextSecondary,
+                        fontSize = 9.sp
+                    )
+                }
             }
         }
 

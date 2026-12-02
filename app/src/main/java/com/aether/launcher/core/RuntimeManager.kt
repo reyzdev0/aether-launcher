@@ -2,6 +2,7 @@ package com.aether.launcher.core
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import com.aether.launcher.model.DownloadStageProgress
 import com.aether.launcher.model.JavaRuntimeOption
 import kotlinx.coroutines.Dispatchers
@@ -25,22 +26,28 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
         .followRedirects(true)
         .build()
 
+    private fun is64BitDevice(): Boolean {
+        return Build.SUPPORTED_64_BIT_ABIS?.isNotEmpty() == true
+    }
+
     private fun resolveDynamicUrlsFromGitHub(option: JavaRuntimeOption): List<String> {
         val majorTag = when (option) {
             JavaRuntimeOption.JRE_21 -> "jre21"
             JavaRuntimeOption.JRE_17 -> "jre17"
             JavaRuntimeOption.JRE_8 -> "jre8"
         }
+        val archTokens = if (is64BitDevice()) listOf("arm64", "aarch64") else listOf("arm-", "arm_", "armeabi", "armv7")
         val repos = listOf(
             "PojavLauncherTeam/android-openjdk-build-multiarch",
             "AngelAuraMC/android-openjdk-build-multiarch",
-            "ZalithLauncher/android-openjdk-build-multiarch"
+            "ZalithLauncher/android-openjdk-build-multiarch",
+            "MojoLauncherTeam/android-openjdk-build-multiarch"
         )
         val found = mutableListOf<String>()
 
         for (repo in repos) {
             try {
-                val apiUrl = "https://api.github.com/repos/$repo/releases?per_page=25"
+                val apiUrl = "https://api.github.com/repos/$repo/releases?per_page=30"
                 val req = Request.Builder()
                     .url(apiUrl)
                     .header("Accept", "application/vnd.github+json")
@@ -61,8 +68,10 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
                                     val asset = assets.getJSONObject(j)
                                     val assetName = asset.optString("name", "").lowercase()
                                     val dlUrl = asset.optString("browser_download_url", "")
+                                    val matchesArch = archTokens.any { assetName.contains(it) } &&
+                                        (is64BitDevice() || !assetName.contains("arm64"))
                                     if (dlUrl.isNotBlank() &&
-                                        assetName.contains("arm64") &&
+                                        matchesArch &&
                                         (assetName.endsWith(".tar.xz") || assetName.endsWith(".tar.gz") || assetName.endsWith(".zip"))
                                     ) {
                                         found.add(dlUrl)
@@ -80,19 +89,30 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
     }
 
     private fun getFallbackUrls(option: JavaRuntimeOption): List<String> {
-        return when (option) {
-            JavaRuntimeOption.JRE_21 -> listOf(
-                "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre21-ec28559-2024-03-19/jre21-arm64-2024-03-19-release.tar.xz",
-                "https://api.adoptium.net/v3/binary/latest/21/ga/linux/aarch64/jre/hotspot/normal/eclipse?project=jdk"
-            )
-            JavaRuntimeOption.JRE_17 -> listOf(
-                "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre17-2023-09-29/jre17-arm64-2023-09-29-release.tar.xz",
-                "https://api.adoptium.net/v3/binary/latest/17/ga/linux/aarch64/jre/hotspot/normal/eclipse?project=jdk"
-            )
-            JavaRuntimeOption.JRE_8 -> listOf(
-                "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre8-2023-09-29/jre8-arm64-2023-09-29-release.tar.xz",
-                "https://api.adoptium.net/v3/binary/latest/8/ga/linux/aarch64/jre/hotspot/normal/eclipse?project=jdk"
-            )
+        return if (is64BitDevice()) {
+            when (option) {
+                JavaRuntimeOption.JRE_21 -> listOf(
+                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre21-ec28559-2024-03-19/jre21-arm64-2024-03-19-release.tar.xz"
+                )
+                JavaRuntimeOption.JRE_17 -> listOf(
+                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre17-2023-09-29/jre17-arm64-2023-09-29-release.tar.xz"
+                )
+                JavaRuntimeOption.JRE_8 -> listOf(
+                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre8-2023-09-29/jre8-arm64-2023-09-29-release.tar.xz"
+                )
+            }
+        } else {
+            when (option) {
+                JavaRuntimeOption.JRE_21 -> listOf(
+                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre21-ec28559-2024-03-19/jre21-arm-2024-03-19-release.tar.xz"
+                )
+                JavaRuntimeOption.JRE_17 -> listOf(
+                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre17-2023-09-29/jre17-arm-2023-09-29-release.tar.xz"
+                )
+                JavaRuntimeOption.JRE_8 -> listOf(
+                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre8-2023-09-29/jre8-arm-2023-09-29-release.tar.xz"
+                )
+            }
         }
     }
 
@@ -286,6 +306,7 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
         flattenSingleRootFolderIfNeeded(targetDir)
         val execCount = markBinariesExecutable(targetDir)
         onLog("[Runtime] Marked $execCount native binaries & shared libraries executable (+x).")
+        validateAndroidElfCompatibility(targetDir, option)
     }
 
     private fun flattenSingleRootFolderIfNeeded(targetDir: File) {
@@ -315,5 +336,17 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
             }
         }
         return count
+    }
+
+    private fun validateAndroidElfCompatibility(targetDir: File, option: JavaRuntimeOption) {
+        val libJli = File(targetDir, "lib/jli/libjli.so").takeIf { it.exists() }
+            ?: File(targetDir, "lib/libjli.so").takeIf { it.exists() }
+            ?: return
+        val bytes = libJli.readBytes()
+        val rawAscii = String(bytes, Charsets.ISO_8859_1)
+        if (rawAscii.contains("libdl.so.2") || rawAscii.contains("libc.so.6")) {
+            targetDir.deleteRecursively()
+            throw Exception("${option.label} archive is Desktop Linux glibc (requires libdl.so.2), not Android OpenJDK! Please click Download ${option.label} again to fetch the Android build.")
+        }
     }
 }

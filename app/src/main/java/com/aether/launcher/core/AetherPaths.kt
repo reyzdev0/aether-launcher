@@ -8,6 +8,7 @@ import java.io.File
 class AetherPaths(context: Context) {
     val rootDir: File = File(context.getExternalFilesDir(null) ?: context.filesDir, "aether_data")
     val internalRuntimesDir: File = File(context.filesDir, "runtimes")
+    val internalNativeDir: File = File(context.filesDir, "native")
     val minecraftDir: File = File(rootDir, "minecraft")
     val versionsDir: File = File(minecraftDir, "versions")
     val librariesDir: File = File(minecraftDir, "libraries")
@@ -20,7 +21,7 @@ class AetherPaths(context: Context) {
 
     fun ensureStructure(): List<String> {
         val dirs = listOf(
-            rootDir, internalRuntimesDir, minecraftDir,
+            rootDir, internalRuntimesDir, internalNativeDir, minecraftDir,
             versionsDir, librariesDir, assetsDir,
             assetIndexesDir, assetObjectsDir,
             modsDir, controlsDir, logsDir
