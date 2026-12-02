@@ -260,6 +260,14 @@ private fun GameRuntimeScreen(
                 pushLog("[JVM-JNI] Starting Minecraft via in-process JLI_Launch (${libJli.name})...")
                 val jliArgs = (listOf(javaBin.absolutePath) + spec.jvmCommand).toTypedArray()
                 val exitCode = AetherNativeBridge.nativeLaunchJli(libJli.absolutePath, jliArgs)
+                if (exitCode != 0) {
+                    val crashDir = File(paths.minecraftDir, "crash-reports")
+                    val latestCrash = crashDir.listFiles()?.maxByOrNull { it.lastModified() }
+                    if (latestCrash != null && System.currentTimeMillis() - latestCrash.lastModified() < 30_000L) {
+                        pushLog("=== MINECRAFT CRASH REPORT (${latestCrash.name}) ===")
+                        latestCrash.readLines().take(45).forEach { pushLog(it) }
+                    }
+                }
                 withContext(Dispatchers.Main) {
                     processExitCode = exitCode
                     pushLog("[JVM-JNI] JLI_Launch finished with code $exitCode")

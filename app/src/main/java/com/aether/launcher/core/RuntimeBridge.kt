@@ -64,8 +64,10 @@ object RuntimeBridge {
         classpathSet.add(clientJar.absolutePath)
         val fullClasspath = classpathSet.joinToString(":")
 
+        paths.ensureStructure()
         val env = mutableMapOf(
             "HOME" to paths.rootDir.absolutePath,
+            "TMPDIR" to paths.internalTmpDir.absolutePath,
             "JAVA_HOME" to runtimeFolder.absolutePath,
             "LD_LIBRARY_PATH" to "${runtimeFolder.absolutePath}/lib:${runtimeFolder.absolutePath}/lib/jli:${paths.internalNativeDir.absolutePath}",
             "AETHER_RENDERER" to config.renderer.envKey,
@@ -95,12 +97,17 @@ object RuntimeBridge {
             "-Xms${minOf(512, config.ramAllocationMb)}M",
             "-Xmx${config.ramAllocationMb}M",
             "-Djava.home=${runtimeFolder.absolutePath}",
-            "-Djava.library.path=${paths.internalNativeDir.absolutePath}:${runtimeFolder.absolutePath}/lib:${runtimeFolder.absolutePath}/lib/jli",
+            "-Djava.io.tmpdir=${paths.internalTmpDir.absolutePath}",
+            "-Djna.tmpdir=${paths.internalJnaDir.absolutePath}",
+            "-Djava.library.path=${paths.internalNativeDir.absolutePath}:${paths.bundledNativeLibDir.absolutePath}:${runtimeFolder.absolutePath}/lib:${runtimeFolder.absolutePath}/lib/jli",
             "-Dorg.lwjgl.librarypath=${paths.internalNativeDir.absolutePath}",
+            "-Dorg.lwjgl.system.SharedLibraryExtractPath=${paths.internalLwjglDir.absolutePath}",
+            "-Dorg.lwjgl.system.allocator=system",
             "-Dorg.lwjgl.opengl.libname=${config.renderer.soName}",
             "-Dorg.lwjgl.util.Debug=true",
             "-Dorg.lwjgl.util.DebugLoader=true",
             "-Djava.awt.headless=true",
+            "-Dminecraft.launcher.brand=AetherLauncher",
             "-Duser.home=${paths.rootDir.absolutePath}",
             "-Duser.dir=${paths.minecraftDir.absolutePath}"
         )
@@ -157,7 +164,7 @@ object RuntimeBridge {
                 if (mavenName.contains(":")) mavenCoordToPath(mavenName) else ""
             }
 
-            if (relPath.isNotEmpty()) {
+            if (relPath.isNotEmpty() && !relPath.contains("natives-linux")) {
                 val libFile = File(paths.librariesDir, relPath)
                 if (libFile.exists()) {
                     classpathSet.add(libFile.absolutePath)
