@@ -13,6 +13,8 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <fcntl.h>
+#include <signal.h>
+#include <unwind.h>
 
 #define LOG_TAG "AetherJNI"
 #define ALOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -83,6 +85,68 @@ static void writePersistentLog(const char* msg) {
         fflush(g_persistent_log_fp);
     }
     pthread_mutex_unlock(&g_log_mutex);
+}
+
+struct BacktraceState {
+    void** current;
+    void** end;
+};
+
+static _Unwind_Reason_Code unwindCallback(struct _Unwind_Context* context, void* arg) {
+    BacktraceState* state = static_cast<BacktraceState*>(arg);
+    uintptr_t pc = _Unwind_GetIP(context);
+    if (pc) {
+        if (state->current == state->end) {
+            return _URC_END_OF_STACK;
+        } else {
+            *state->current++ = reinterpret_cast<void*>(pc);
+        }
+    }
+    return _URC_NO_REASON;
+}
+
+static void crashSignalHandler(int sig, siginfo_t* info, void* ucontext) {
+    if (g_persistent_log_fp) {
+        fprintf(g_persistent_log_fp, "[NATIVE CRASH] Signal %d (%s) at addr %p\n",
+                sig, strsignal(sig), info ? info->si_addr : nullptr);
+        void* buffer[24];
+        BacktraceState state = {buffer, buffer + 24};
+        _Unwind_Backtrace(unwindCallback, &state);
+        size_t count = state.current - buffer;
+        for (size_t i = 0; i < count; ++i) {
+            Dl_info dlInfo;
+            if (dladdr(buffer[i], &dlInfo) && dlInfo.dli_fname) {
+                uintptr_t offset = (uintptr_t)buffer[i] - (uintptr_t)dlInfo.dli_fbase;
+                fprintf(g_persistent_log_fp, "  #%zu: %s (+0x%zx) [%s]\n",
+                        i, dlInfo.dli_fname, offset, dlInfo.dli_sname ? dlInfo.dli_sname : "?");
+            } else {
+                fprintf(g_persistent_log_fp, "  #%zu: %p\n", i, buffer[i]);
+            }
+        }
+        fflush(g_persistent_log_fp);
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void installCrashHandler() {
+    static bool installed = false;
+    if (installed) return;
+    stack_t ss;
+    ss.ss_sp = malloc(SIGSTKSZ);
+    if (ss.ss_sp) {
+        ss.ss_size = SIGSTKSZ;
+        ss.ss_flags = 0;
+        sigaltstack(&ss, nullptr);
+    }
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = crashSignalHandler;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigaction(SIGSEGV, &sa, nullptr);
+    sigaction(SIGABRT, &sa, nullptr);
+    sigaction(SIGBUS, &sa, nullptr);
+    installed = true;
 }
 
 static void sendLogToKotlin(const char* msg) {
@@ -400,6 +464,7 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativePreloadJreGlobal(
         "lib/libjava.so",
         "lib/libnet.so",
         "lib/libnio.so",
+        "lib/libfreetype.so",
         "lib/libawt.so",
         "lib/libawt_headless.so",
         "lib/libfontmanager.so"
@@ -465,20 +530,64 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeLaunchJli(
         argv.push_back(const_cast<char*>(s.c_str()));
     }
 
-    sendLogToKotlin("[NativeJNI] Invoking JLI_Launch in-process...");
+    installCrashHandler();
+    {
+        char argInfo[256];
+        snprintf(argInfo, sizeof(argInfo), "[NativeJNI] Invoking JLI_Launch on 8MB stack thread (argc=%d, main=%s)...",
+                 (int)argc, argc > 0 ? argv[argc - 1] : "?");
+        sendLogToKotlin(argInfo);
+    }
     env->ReleaseStringUTFChars(jLibJliPath, libJliPath);
 
-    return jliLaunch(
-        argc, argv.data(),
-        0, nullptr,
-        0, nullptr,
-        "1.21.0",
-        "1.21",
-        "java",
-        "openjdk",
-        JNI_FALSE,
-        JNI_FALSE,
-        JNI_FALSE,
-        0
-    );
+    struct JliThreadArgs {
+        JLI_Launch_func fn;
+        int argc;
+        char** argv;
+        int ret;
+    };
+
+    JliThreadArgs tArgs{jliLaunch, (int)argc, argv.data(), -99};
+
+    auto threadEntry = [](void* ptr) -> void* {
+        auto* a = static_cast<JliThreadArgs*>(ptr);
+        a->ret = a->fn(
+            a->argc, a->argv,
+            0, nullptr,
+            0, nullptr,
+            "1.21.0",
+            "1.21",
+            "java",
+            "openjdk",
+            JNI_FALSE,
+            JNI_FALSE,
+            JNI_FALSE,
+            0
+        );
+        return nullptr;
+    };
+
+    pthread_t jliThread;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 8 * 1024 * 1024);
+    if (pthread_create(&jliThread, &attr, threadEntry, &tArgs) == 0) {
+        pthread_join(jliThread, nullptr);
+        pthread_attr_destroy(&attr);
+        return tArgs.ret;
+    } else {
+        pthread_attr_destroy(&attr);
+        return jliLaunch(
+            argc, argv.data(),
+            0, nullptr,
+            0, nullptr,
+            "1.21.0",
+            "1.21",
+            "java",
+            "openjdk",
+            JNI_FALSE,
+            JNI_FALSE,
+            JNI_FALSE,
+            0
+        );
+    }
 }

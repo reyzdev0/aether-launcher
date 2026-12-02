@@ -98,6 +98,9 @@ object RuntimeBridge {
             "-Djava.library.path=${paths.internalNativeDir.absolutePath}:${runtimeFolder.absolutePath}/lib:${runtimeFolder.absolutePath}/lib/jli",
             "-Dorg.lwjgl.librarypath=${paths.internalNativeDir.absolutePath}",
             "-Dorg.lwjgl.opengl.libname=${config.renderer.soName}",
+            "-Dorg.lwjgl.util.Debug=true",
+            "-Dorg.lwjgl.util.DebugLoader=true",
+            "-Djava.awt.headless=true",
             "-Duser.home=${paths.rootDir.absolutePath}",
             "-Duser.dir=${paths.minecraftDir.absolutePath}"
         )
