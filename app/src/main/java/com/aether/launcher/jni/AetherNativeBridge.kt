@@ -28,6 +28,7 @@ object AetherNativeBridge {
     external fun nativeSendCursorPos(x: Double, y: Double)
     external fun nativeSendMouseButton(button: Int, isDown: Boolean)
     external fun nativeSendKeyEvent(glfwKeyCode: Int, scancode: Int, isDown: Boolean)
+    external fun nativePreloadJreGlobal(runtimeDir: String)
     external fun nativeLaunchJli(libJliPath: String, args: Array<String>): Int
 
     fun mapKeyNameToGlfw(keyCodeName: String): Int {

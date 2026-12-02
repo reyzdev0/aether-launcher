@@ -94,8 +94,12 @@ object RuntimeBridge {
         val jvmArgsList = mutableListOf(
             "-Xms${minOf(512, config.ramAllocationMb)}M",
             "-Xmx${config.ramAllocationMb}M",
-            "-Djava.library.path=${paths.internalNativeDir.absolutePath}:${runtimeFolder.absolutePath}/lib",
-            "-Dorg.lwjgl.opengl.libname=${config.renderer.soName}"
+            "-Djava.home=${runtimeFolder.absolutePath}",
+            "-Djava.library.path=${paths.internalNativeDir.absolutePath}:${runtimeFolder.absolutePath}/lib:${runtimeFolder.absolutePath}/lib/jli",
+            "-Dorg.lwjgl.librarypath=${paths.internalNativeDir.absolutePath}",
+            "-Dorg.lwjgl.opengl.libname=${config.renderer.soName}",
+            "-Duser.home=${paths.rootDir.absolutePath}",
+            "-Duser.dir=${paths.minecraftDir.absolutePath}"
         )
         jvmArgsList.addAll(config.jvmArgs.split(" ").filter { it.isNotBlank() })
         jvmArgsList.addAll(

@@ -381,6 +381,47 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeSendKeyEvent(JNIEnv* env, 
     }
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_com_aether_launcher_jni_AetherNativeBridge_nativePreloadJreGlobal(
+    JNIEnv* env,
+    jobject thiz,
+    jstring jRuntimeDir
+) {
+    const char* rtDir = env->GetStringUTFChars(jRuntimeDir, nullptr);
+    if (!rtDir || strlen(rtDir) == 0) {
+        if (rtDir) env->ReleaseStringUTFChars(jRuntimeDir, rtDir);
+        return;
+    }
+
+    const char* relLibs[] = {
+        "lib/server/libjvm.so",
+        "lib/client/libjvm.so",
+        "lib/libverify.so",
+        "lib/libjava.so",
+        "lib/libnet.so",
+        "lib/libnio.so",
+        "lib/libawt.so",
+        "lib/libawt_headless.so",
+        "lib/libfontmanager.so"
+    };
+
+    for (const char* rel : relLibs) {
+        std::string fullPath = std::string(rtDir) + "/" + rel;
+        if (access(fullPath.c_str(), F_OK) == 0) {
+            void* h = dlopen(fullPath.c_str(), RTLD_NOW | RTLD_GLOBAL);
+            char buf[360];
+            if (h) {
+                snprintf(buf, sizeof(buf), "[NativeJNI] RTLD_GLOBAL loaded: %s", rel);
+            } else {
+                snprintf(buf, sizeof(buf), "[NativeJNI] RTLD_GLOBAL note (%s): %s", rel, dlerror());
+            }
+            sendLogToKotlin(buf);
+        }
+    }
+
+    env->ReleaseStringUTFChars(jRuntimeDir, rtDir);
+}
+
 extern "C" JNIEXPORT jint JNICALL
 Java_com_aether_launcher_jni_AetherNativeBridge_nativeLaunchJli(
     JNIEnv* env,

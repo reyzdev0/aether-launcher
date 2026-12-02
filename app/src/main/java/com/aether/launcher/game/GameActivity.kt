@@ -251,13 +251,8 @@ private fun GameRuntimeScreen(
                     return@withContext
                 }
 
-                // Preload core JRE libraries (libjvm.so, libjava.so, etc.) so libjli.so resolves all symbols cleanly
-                listOf("lib/server/libjvm.so", "lib/client/libjvm.so", "lib/libverify.so", "lib/libjava.so", "lib/libnet.so", "lib/libnio.so").forEach { rel ->
-                    val f = File(runtimeDir, rel)
-                    if (f.exists()) {
-                        try { System.load(f.absolutePath) } catch (_: Throwable) {}
-                    }
-                }
+                // Preload core JRE libraries with RTLD_GLOBAL so dlsym(RTLD_DEFAULT, "JVM_FindClassFromBootLoader") succeeds
+                AetherNativeBridge.nativePreloadJreGlobal(runtimeDir.absolutePath)
 
                 // Change native working directory to minecraftDir before JLI_Launch
                 AetherNativeBridge.nativeChdir(paths.minecraftDir.absolutePath)
