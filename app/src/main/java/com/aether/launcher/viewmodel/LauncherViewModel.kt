@@ -50,8 +50,8 @@ data class LauncherUiState(
     val isLoadingFabric: Boolean = false,
     val installedMods: List<ModItem> = emptyList(),
     val announcement: UpdateAnnouncement = UpdateAnnouncement(
-        versionCode = 11,
-        versionName = "v0.3.6",
+        versionCode = 12,
+        versionName = "v0.3.7",
         title = "Custom Crimson Aether Icon & JRE ARM64 Auto-Downloader",
         date = "Dec 2026",
         highlights = listOf(
@@ -75,6 +75,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     init {
         val saved = prefsManager.loadAll()
+        val safeRam = com.aether.launcher.utils.DeviceCompatibility.getSafeRamAllocationMb(application.applicationContext)
+        val adjustedConfig = if (saved.lastSeenVersionCode == 0 && saved.config.ramAllocationMb > safeRam) {
+            saved.config.copy(ramAllocationMb = safeRam).also { prefsManager.saveConfig(it) }
+        } else {
+            saved.config
+        }
         val currentAnnouncement = _uiState.value.announcement
         val shouldShowPopup = saved.lastSeenVersionCode < currentAnnouncement.versionCode
 
@@ -82,7 +88,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             it.copy(
                 themePreset = saved.themePreset,
                 glassOpacity = saved.glassOpacity,
-                config = saved.config,
+                config = adjustedConfig,
                 profiles = saved.profiles,
                 currentProfile = saved.currentProfile,
                 showUpdateDialog = shouldShowPopup

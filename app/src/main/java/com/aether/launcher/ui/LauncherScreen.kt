@@ -27,7 +27,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -195,14 +195,7 @@ private fun CompactSidebar(
                     .clickable { onAnnouncementClick() }
                     .padding(horizontal = 4.dp, vertical = 4.dp)
             ) {
-                Image(
-                    painter = painterResource(id = R.mipmap.ic_launcher),
-                    contentDescription = "Aether Logo",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                )
+                AppLogoBadge(modifier = Modifier.size(26.dp))
                 Spacer(Modifier.width(7.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text("AETHER", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, color = TextPrimary, letterSpacing = 0.8.sp)
@@ -1224,4 +1217,44 @@ private fun UpdateAnnouncementDialog(
             }
         }
     )
+}
+
+
+@Composable
+private fun AppLogoBadge(modifier: Modifier = Modifier) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val logoBitmap = remember {
+        try {
+            val drawable = androidx.core.content.ContextCompat.getDrawable(context, R.mipmap.ic_launcher)
+            if (drawable != null) {
+                val w = drawable.intrinsicWidth.coerceAtLeast(48)
+                val h = drawable.intrinsicHeight.coerceAtLeast(48)
+                val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(bmp)
+                drawable.setBounds(0, 0, canvas.width, canvas.height)
+                drawable.draw(canvas)
+                bmp.asImageBitmap()
+            } else null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    if (logoBitmap != null) {
+        Image(
+            bitmap = logoBitmap,
+            contentDescription = "Aether Logo",
+            contentScale = ContentScale.Crop,
+            modifier = modifier.clip(RoundedCornerShape(7.dp))
+        )
+    } else {
+        Box(
+            modifier = modifier
+                .clip(RoundedCornerShape(7.dp))
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.Bolt, contentDescription = "Aether", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+        }
+    }
 }
