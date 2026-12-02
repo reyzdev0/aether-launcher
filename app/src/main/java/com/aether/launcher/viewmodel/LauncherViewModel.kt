@@ -538,8 +538,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         appendLog("[Auth] Switched & saved active profile: ${profile.username}")
     }
 
-    fun loadFabricGameVersions()
-        checkAppUpdate(manual = false) {
+    fun loadFabricGameVersions() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingFabric = true) }
             repository.fetchFabricGameVersions().fold(
