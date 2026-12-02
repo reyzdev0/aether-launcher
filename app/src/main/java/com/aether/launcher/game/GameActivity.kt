@@ -190,7 +190,7 @@ private fun GameRuntimeScreen(
                 onProcessStarted(proc)
 
                 val reader = BufferedReader(InputStreamReader(proc.inputStream))
-                var line: String?
+                var line: String? = null
                 while (isActive && reader.readLine().also { line = it } != null) {
                     val l = line ?: continue
                     withContext(Dispatchers.Main) {
