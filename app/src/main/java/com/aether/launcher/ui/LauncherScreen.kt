@@ -50,15 +50,17 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
     val surface = MaterialTheme.colorScheme.surface.copy(alpha = state.glassOpacity)
     val surfaceElevated = Color.White.copy(alpha = 0.05f)
 
+    val bgBrush = remember(primary, bg) {
+        Brush.radialGradient(
+            colors = listOf(primary.copy(alpha = 0.09f), bg),
+            radius = 1200f
+        )
+    }
+
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(primary.copy(alpha = 0.09f), bg),
-                    radius = 1200f
-                )
-            )
+            .background(bgBrush)
             .padding(8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -286,7 +288,7 @@ private fun CompactHomeTab(
 
     LaunchedEffect(state.consoleLogs.size) {
         if (state.consoleLogs.isNotEmpty()) {
-            logListState.animateScrollToItem(state.consoleLogs.size - 1)
+            logListState.scrollToItem(state.consoleLogs.size - 1)
         }
     }
 
@@ -527,7 +529,7 @@ private fun CompactVersionsTab(
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                items(combinedList) { version ->
+                items(items = combinedList, key = { it.id }, contentType = { it.type }) { version ->
                     val isSelected = version.id == state.config.selectedVersion
                     val isComplete = state.installedVersionIds.contains(version.id)
                     val isPartial = state.partialVersionIds.contains(version.id)
@@ -866,20 +868,22 @@ private fun CompactSettingsAndThemeTab(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Java Runtime Manager, Renderer & Theme", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-            StatusPill(text = "AUTO-SAVED", color = secondary)
+        item(key = "settings_header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Java Runtime Manager, Renderer & Theme", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                StatusPill(text = "AUTO-SAVED", color = secondary)
+            }
         }
+        item(key = "settings_body") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
 
         Column(
             modifier = Modifier
@@ -1299,22 +1303,24 @@ private fun CompactSettingsAndThemeTab(
             }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(elevatedColor)
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            OutlinedTextField(
-                value = state.config.jvmArgs,
-                onValueChange = onJvmArgsChange,
-                label = { Text("JVM Arguments", fontSize = 10.sp) },
-                textStyle = LocalTextStyle.current.copy(fontSize = 11.sp, fontFamily = FontFamily.Monospace),
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(elevatedColor)
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedTextField(
+                        value = state.config.jvmArgs,
+                        onValueChange = onJvmArgsChange,
+                        label = { Text("JVM Arguments", fontSize = 10.sp) },
+                        textStyle = LocalTextStyle.current.copy(fontSize = 11.sp, fontFamily = FontFamily.Monospace),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                }
+            }
         }
     }
 }

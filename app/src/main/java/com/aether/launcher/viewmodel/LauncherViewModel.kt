@@ -11,7 +11,9 @@ import com.aether.launcher.core.RuntimeBridge
 import com.aether.launcher.core.RuntimeManager
 import com.aether.launcher.model.*
 import com.aether.launcher.network.MojangRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,9 +54,9 @@ data class LauncherUiState(
     val isLoadingFabric: Boolean = false,
     val installedMods: List<ModItem> = emptyList(),
     val announcement: UpdateAnnouncement = UpdateAnnouncement(
-        versionCode = 16,
-        versionName = "v0.4.2",
-        title = "Android 9+ Internal Native Namespace & Pure Android OpenJDK Fix",
+        versionCode = 17,
+        versionName = "v0.4.3",
+        title = "60fps Smooth UI Navigation, Lazy Settings & Async I/O (Helio P35 Boost)",
         date = "Dec 2026",
         highlights = listOf(
             "Fix HTTP 404 Download JRE: Resolusi otomatis rilis ARM64 terbaru via GitHub Releases API + mirror cadangan.",
@@ -122,11 +124,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun selectTab(index: Int) {
-        if (index == 2) refreshModsList()
-        if (index == 1) refreshInstalledVersions()
-        if (index == 3) refreshInstalledRuntimes()
-        refreshInstalledNativeLibs()
+        if (_uiState.value.activeTab == index) return
         _uiState.update { it.copy(activeTab = index) }
+        when (index) {
+            1 -> if (_uiState.value.installedVersionIds.isEmpty()) refreshInstalledVersions()
+            2 -> refreshModsList()
+            3 -> {
+                refreshInstalledRuntimes()
+                refreshInstalledNativeLibs()
+            }
+        }
     }
 
     fun setThemePreset(preset: LauncherThemePreset) {
@@ -225,14 +232,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun refreshInstalledNativeLibs() {
-        val mgr = com.aether.launcher.core.NativeRendererManager(paths)
-        val files = mgr.getInstalledNativeSoNames()
-        _uiState.update { it.copy(installedNativeSoFiles = files) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val mgr = com.aether.launcher.core.NativeRendererManager(paths)
+            val files = mgr.getInstalledNativeSoNames()
+            _uiState.update { it.copy(installedNativeSoFiles = files) }
+        }
     }
 
     fun refreshInstalledRuntimes() {
-        val readySet = JavaRuntimeOption.entries.filter { paths.isRuntimeInstalled(it) }.toSet()
-        _uiState.update { it.copy(installedRuntimes = readySet) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val readySet = JavaRuntimeOption.entries.filter { paths.isRuntimeInstalled(it) }.toSet()
+            _uiState.update { it.copy(installedRuntimes = readySet) }
+        }
     }
 
     fun downloadRuntime(option: JavaRuntimeOption) {
@@ -564,26 +575,28 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun refreshModsList() {
-        val modFiles = paths.modsDir.listFiles()
-            ?.filter { it.isFile && (it.name.endsWith(".jar", true) || it.name.endsWith(".jar.disabled", true)) }
-            ?.sortedBy { it.name.lowercase() }
-            ?: emptyList()
+        viewModelScope.launch(Dispatchers.IO) {
+            val modFiles = paths.modsDir.listFiles()
+                ?.filter { it.isFile && (it.name.endsWith(".jar", true) || it.name.endsWith(".jar.disabled", true)) }
+                ?.sortedBy { it.name.lowercase() }
+                ?: emptyList()
 
-        val items = modFiles.map { file ->
-            val isEnabled = file.name.endsWith(".jar", ignoreCase = true)
-            val cleanName = file.name
-                .removeSuffix(".disabled")
-                .removeSuffix(".DISABLED")
-                .removeSuffix(".jar")
-                .removeSuffix(".JAR")
-            ModItem(
-                fileName = file.name,
-                displayName = cleanName,
-                enabled = isEnabled,
-                sizeKb = maxOf(1L, file.length() / 1024L)
-            )
+            val items = modFiles.map { file ->
+                val isEnabled = file.name.endsWith(".jar", ignoreCase = true)
+                val cleanName = file.name
+                    .removeSuffix(".disabled")
+                    .removeSuffix(".DISABLED")
+                    .removeSuffix(".jar")
+                    .removeSuffix(".JAR")
+                ModItem(
+                    fileName = file.name,
+                    displayName = cleanName,
+                    enabled = isEnabled,
+                    sizeKb = maxOf(1L, file.length() / 1024L)
+                )
+            }
+            _uiState.update { it.copy(installedMods = items) }
         }
-        _uiState.update { it.copy(installedMods = items) }
     }
 
     fun importModFromUri(uri: Uri) {
@@ -639,46 +652,48 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun refreshInstalledVersions() {
-        val dirs = paths.versionsDir.listFiles()?.filter { it.isDirectory } ?: emptyList()
-        val completeSet = mutableSetOf<String>()
-        val partialSet = mutableSetOf<String>()
-        val moddedList = mutableListOf<MinecraftVersion>()
+        viewModelScope.launch(Dispatchers.IO) {
+            val dirs = paths.versionsDir.listFiles()?.filter { it.isDirectory } ?: emptyList()
+            val completeSet = mutableSetOf<String>()
+            val partialSet = mutableSetOf<String>()
+            val moddedList = mutableListOf<MinecraftVersion>()
 
-        dirs.forEach { dir ->
-            val id = dir.name
-            val parentId = paths.getParentVersionId(id)
-            if (parentId != null) {
-                val tag = when {
-                    id.contains("fabric", true) -> "FABRIC"
-                    id.contains("optifine", true) -> "OPTIFINE"
-                    id.contains("neoforge", true) -> "NEOFORGE"
-                    id.contains("forge", true) -> "FORGE"
-                    else -> "MODDED"
-                }
-                moddedList.add(
-                    MinecraftVersion(
-                        id = id,
-                        type = "modded",
-                        url = "",
-                        releaseTime = "Base: $parentId",
-                        loaderTag = tag
+            dirs.forEach { dir ->
+                val id = dir.name
+                val parentId = paths.getParentVersionId(id)
+                if (parentId != null) {
+                    val tag = when {
+                        id.contains("fabric", true) -> "FABRIC"
+                        id.contains("optifine", true) -> "OPTIFINE"
+                        id.contains("neoforge", true) -> "NEOFORGE"
+                        id.contains("forge", true) -> "FORGE"
+                        else -> "MODDED"
+                    }
+                    moddedList.add(
+                        MinecraftVersion(
+                            id = id,
+                            type = "modded",
+                            url = "",
+                            releaseTime = "Base: $parentId",
+                            loaderTag = tag
+                        )
                     )
+                }
+
+                if (paths.isVersionFullyInstalled(id)) {
+                    completeSet.add(id)
+                } else if (paths.getVersionJarFile(id).exists() || paths.getVersionJsonFile(id).exists()) {
+                    partialSet.add(id)
+                }
+            }
+
+            _uiState.update {
+                it.copy(
+                    installedVersionIds = completeSet,
+                    partialVersionIds = partialSet,
+                    localModdedVersions = moddedList.sortedBy { m -> m.id }
                 )
             }
-
-            if (paths.isVersionFullyInstalled(id)) {
-                completeSet.add(id)
-            } else if (paths.getVersionJarFile(id).exists() || paths.getVersionJsonFile(id).exists()) {
-                partialSet.add(id)
-            }
-        }
-
-        _uiState.update {
-            it.copy(
-                installedVersionIds = completeSet,
-                partialVersionIds = partialSet,
-                localModdedVersions = moddedList.sortedBy { m -> m.id }
-            )
         }
     }
 
