@@ -12,8 +12,8 @@ android {
         applicationId = "com.aether.launcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.3.8"
+        versionCode = 14
+        versionName = "0.4.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -61,6 +61,13 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 
     packaging {

@@ -51,9 +51,9 @@ data class LauncherUiState(
     val isLoadingFabric: Boolean = false,
     val installedMods: List<ModItem> = emptyList(),
     val announcement: UpdateAnnouncement = UpdateAnnouncement(
-        versionCode = 13,
-        versionName = "v0.3.8",
-        title = "JRE Mirror Fix, In-Game Boot, Virtual Mouse & Full A-Z Controls",
+        versionCode = 14,
+        versionName = "v0.4.0",
+        title = "Native C++ JNI SurfaceView Bridge, Renderer Loader & GLFW Input",
         date = "Dec 2026",
         highlights = listOf(
             "Fix HTTP 404 Download JRE: Resolusi otomatis rilis ARM64 terbaru via GitHub Releases API + mirror cadangan.",

@@ -46,6 +46,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.aether.launcher.core.AetherPaths
+import com.aether.launcher.core.NativeRendererManager
+import com.aether.launcher.jni.AetherNativeBridge
 import com.aether.launcher.core.PrefsManager
 import com.aether.launcher.core.RuntimeBridge
 import com.aether.launcher.model.*
@@ -150,57 +152,110 @@ private fun GameRuntimeScreen(
                     showFullKeyboard = !showFullKeyboard
                 }
             }
+            "MOUSE_LEFT" -> {
+                pressedKeys[keyCode] = isDown
+                if (AetherNativeBridge.isNativeLoaded) {
+                    AetherNativeBridge.nativeSendMouseButton(0, isDown)
+                }
+            }
+            "MOUSE_RIGHT" -> {
+                pressedKeys[keyCode] = isDown
+                if (AetherNativeBridge.isNativeLoaded) {
+                    AetherNativeBridge.nativeSendMouseButton(1, isDown)
+                }
+            }
             else -> {
                 pressedKeys[keyCode] = isDown
-                if (isDown) {
-                    pushLog("[Key] $keyCode DOWN @ (${cursorPos.x.toInt()}, ${cursorPos.y.toInt()})")
+                val glfwCode = AetherNativeBridge.mapKeyNameToGlfw(keyCode)
+                if (AetherNativeBridge.isNativeLoaded && glfwCode > 0) {
+                    AetherNativeBridge.nativeSendKeyEvent(glfwCode, glfwCode, isDown)
                 }
             }
         }
     }
 
-    // Boot JVM Process once SurfaceView is ready
+    // Boot In-Process JNI JVM + OpenGL Renderer + GLFW Bridge once SurfaceView is ready
     LaunchedEffect(surfaceReady) {
         if (!surfaceReady) return@LaunchedEffect
         withContext(Dispatchers.IO) {
             try {
+                if (AetherNativeBridge.isNativeLoaded) {
+                    AetherNativeBridge.nativeRegisterCallback(object : AetherNativeBridge.NativeLogCallback {
+                        override fun onNativeLog(message: String) {
+                            scope.launch(Dispatchers.Main) { pushLog(message) }
+                        }
+                    })
+                }
+
                 val spec = RuntimeBridge.buildEnvironment(paths, initialConfig, profile)
                 val runtimeDir = paths.getRuntimeDir(initialConfig.javaRuntime)
+                val libJli = File(runtimeDir, "lib/jli/libjli.so").takeIf { it.exists() }
+                    ?: File(runtimeDir, "lib/libjli.so")
                 val javaBin = File(runtimeDir, "bin/java")
 
-                pushLog("=== AETHER IN-GAME RUNTIME (${initialConfig.selectedVersion}) ===")
+                pushLog("=== AETHER IN-GAME JNI RUNTIME (${initialConfig.selectedVersion}) ===")
                 pushLog("[Renderer] ${initialConfig.renderer.fullName} (${initialConfig.renderer.soName})")
-                pushLog("[Runtime] ${javaBin.absolutePath}")
+                pushLog("[NativeJNI] Bridge Loaded: ${AetherNativeBridge.isNativeLoaded}")
 
-                if (!javaBin.exists()) {
-                    pushLog("[Error] bin/java not found in ${runtimeDir.absolutePath}")
-                    return@withContext
+                val nativeMgr = NativeRendererManager(paths)
+                val bundle = nativeMgr.ensureNativeLibrariesReady(initialConfig.renderer) { msg ->
+                    scope.launch(Dispatchers.Main) { pushLog(msg) }
                 }
 
-                javaBin.setExecutable(true, false)
-                val fullCmd = listOf(javaBin.absolutePath) + spec.jvmCommand
-                val pb = ProcessBuilder(fullCmd)
-                pb.directory(paths.minecraftDir)
-                pb.redirectErrorStream(true)
-                val env = pb.environment()
-                spec.envVars.forEach { (k, v) -> env[k] = v }
-
-                pushLog("[JVM] Starting Minecraft main class: ${spec.mainClass}...")
-                val proc = pb.start()
-                onProcessStarted(proc)
-
-                val reader = BufferedReader(InputStreamReader(proc.inputStream))
-                var line: String? = null
-                while (isActive && reader.readLine().also { line = it } != null) {
-                    val l = line ?: continue
-                    withContext(Dispatchers.Main) {
-                        pushLog(l)
+                if (AetherNativeBridge.isNativeLoaded) {
+                    spec.envVars.forEach { (k, v) ->
+                        AetherNativeBridge.nativeSetEnv(k, v)
                     }
+                    AetherNativeBridge.nativeSetEnv("AETHER_NATIVE_DIR", nativeMgr.nativeDir.absolutePath)
+                    AetherNativeBridge.nativeLoadRendererAndGlfw(
+                        rendererPath = bundle.rendererSo.absolutePath,
+                        glfwShimPath = bundle.glfwShimSo.absolutePath
+                    )
                 }
-                val code = proc.waitFor()
-                withContext(Dispatchers.Main) {
-                    processExitCode = code
-                    pushLog("[JVM] Game process exited with code $code")
+
+                if (AetherNativeBridge.isNativeLoaded && libJli.exists() && bundle.glfwShimSo.exists()) {
+                    pushLog("[JVM-JNI] Launching Minecraft in-process via JLI_Launch (${libJli.name})...")
+                    val jliArgs = (listOf(javaBin.absolutePath) + spec.jvmCommand).toTypedArray()
+                    val exitCode = AetherNativeBridge.nativeLaunchJli(libJli.absolutePath, jliArgs)
+                    withContext(Dispatchers.Main) {
+                        processExitCode = exitCode
+                        pushLog("[JVM-JNI] JLI_Launch finished with code $exitCode")
+                    }
+                } else {
+                    if (!javaBin.exists()) {
+                        pushLog("[Error] bin/java not found in ${runtimeDir.absolutePath}")
+                        return@withContext
+                    }
+                    if (!bundle.glfwShimSo.exists()) {
+                        pushLog("[Warning] libglfw.so Android LWJGL bridge not yet in ${nativeMgr.nativeDir.absolutePath}.")
+                        pushLog("[Hint] Place Android libglfw.so + ${initialConfig.renderer.soName} in ${nativeMgr.nativeDir.absolutePath} for full 3D rendering.")
+                    }
+
+                    javaBin.setExecutable(true, false)
+                    val fullCmd = listOf(javaBin.absolutePath) + spec.jvmCommand
+                    val pb = ProcessBuilder(fullCmd)
+                    pb.directory(paths.minecraftDir)
+                    pb.redirectErrorStream(true)
+                    val env = pb.environment()
+                    spec.envVars.forEach { (k, v) -> env[k] = v }
+
+                    pushLog("[JVM] Starting Minecraft main class: ${spec.mainClass}...")
+                    val proc = pb.start()
+                    onProcessStarted(proc)
+
+                    val reader = BufferedReader(InputStreamReader(proc.inputStream))
+                    var line: String? = null
+                    while (isActive && reader.readLine().also { line = it } != null) {
+                        val l = line ?: continue
+                        withContext(Dispatchers.Main) {
+                            pushLog(l)
+                        }
+                    }
+                    val code = proc.waitFor()
+                    withContext(Dispatchers.Main) {
+                        processExitCode = code
+                        pushLog("[JVM] Game process exited with code $code")
+                    }
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
@@ -232,13 +287,22 @@ private fun GameRuntimeScreen(
                     setBackgroundColor(Color.TRANSPARENT)
                     holder.addCallback(object : SurfaceHolder.Callback {
                         override fun surfaceCreated(holder: SurfaceHolder) {
+                            if (AetherNativeBridge.isNativeLoaded) {
+                                AetherNativeBridge.nativeSetSurface(holder.surface, width, height)
+                            }
                             surfaceReady = true
-                            pushLog("[Surface] Native SurfaceView created (${width}x${height})")
+                            pushLog("[Surface] Native SurfaceView bound (${width}x${height}) | JNI=${AetherNativeBridge.isNativeLoaded}")
                         }
                         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                            if (AetherNativeBridge.isNativeLoaded) {
+                                AetherNativeBridge.nativeSetSurface(holder.surface, width, height)
+                            }
                             pushLog("[Surface] Resized to ${width}x${height}")
                         }
                         override fun surfaceDestroyed(holder: SurfaceHolder) {
+                            if (AetherNativeBridge.isNativeLoaded) {
+                                AetherNativeBridge.nativeSetSurface(null, 0, 0)
+                            }
                             surfaceReady = false
                         }
                     })
@@ -257,10 +321,14 @@ private fun GameRuntimeScreen(
                             change.consume()
                             val dx = dragAmount.x * controls.mouseSensitivity
                             val dy = dragAmount.y * controls.mouseSensitivity
-                            cursorPos = Offset(
+                            val nextPos = Offset(
                                 x = (cursorPos.x + dx).coerceIn(0f, screenSize.width.toFloat()),
                                 y = (cursorPos.y + dy).coerceIn(0f, screenSize.height.toFloat())
                             )
+                            cursorPos = nextPos
+                            if (AetherNativeBridge.isNativeLoaded) {
+                                AetherNativeBridge.nativeSendCursorPos(nextPos.x.toDouble(), nextPos.y.toDouble())
+                            }
                         }
                     }
                     .pointerInput(Unit) {
