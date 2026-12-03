@@ -105,7 +105,13 @@ static _Unwind_Reason_Code unwindCallback(struct _Unwind_Context* context, void*
     return _URC_NO_REASON;
 }
 
+static volatile sig_atomic_t g_in_crash_handler = 0;
+
 static void crashSignalHandler(int sig, siginfo_t* info, void* ucontext) {
+    if (g_in_crash_handler) {
+        _exit(128 + sig);
+    }
+    g_in_crash_handler = 1;
     if (g_persistent_log_fp) {
         fprintf(g_persistent_log_fp, "[NATIVE CRASH] Signal %d (%s) at addr %p\n",
                 sig, strsignal(sig), info ? info->si_addr : nullptr);
@@ -125,27 +131,19 @@ static void crashSignalHandler(int sig, siginfo_t* info, void* ucontext) {
         }
         fflush(g_persistent_log_fp);
     }
-    signal(sig, SIG_DFL);
-    raise(sig);
+    _exit(128 + sig);
 }
 
 static void installCrashHandler() {
     static bool installed = false;
     if (installed) return;
-    stack_t ss;
-    ss.ss_sp = malloc(SIGSTKSZ);
-    if (ss.ss_sp) {
-        ss.ss_size = SIGSTKSZ;
-        ss.ss_flags = 0;
-        sigaltstack(&ss, nullptr);
-    }
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_sigaction = crashSignalHandler;
-    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
-    sigaction(SIGSEGV, &sa, nullptr);
+    sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
+    // IMPORTANT: Only hook SIGABRT! Do NOT override SIGSEGV/SIGBUS because HotSpot JVM
+    // relies on its own SIGSEGV handler for null-pointer checks and safepoint polling.
     sigaction(SIGABRT, &sa, nullptr);
-    sigaction(SIGBUS, &sa, nullptr);
     installed = true;
 }
 

@@ -96,6 +96,7 @@ object RuntimeBridge {
         val jvmArgsList = mutableListOf(
             "-Xms${minOf(512, config.ramAllocationMb)}M",
             "-Xmx${config.ramAllocationMb}M",
+            "-XX:+AllowUserSignalHandlers",
             "-Djava.home=${runtimeFolder.absolutePath}",
             "-Djava.io.tmpdir=${paths.internalTmpDir.absolutePath}",
             "-Djna.tmpdir=${paths.internalJnaDir.absolutePath}",
