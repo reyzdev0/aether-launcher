@@ -93,18 +93,39 @@ object RuntimeBridge {
             }
         }
 
+        val customGlfwFile = File(paths.internalNativeDir, "libglfw.so")
+        val bundledGlfwFile = File(paths.bundledNativeLibDir, "libglfw.so")
+        val resolvedGlfwPath = when {
+            customGlfwFile.exists() -> customGlfwFile.absolutePath
+            bundledGlfwFile.exists() -> bundledGlfwFile.absolutePath
+            else -> "libglfw.so"
+        }
+
+        val customRendererFile = File(paths.internalNativeDir, config.renderer.soName)
+        val bundledRendererFile = File(paths.bundledNativeLibDir, config.renderer.soName)
+        val resolvedRendererPath = when {
+            customRendererFile.exists() -> customRendererFile.absolutePath
+            bundledRendererFile.exists() -> bundledRendererFile.absolutePath
+            else -> config.renderer.soName
+        }
+
         val jvmArgsList = mutableListOf(
-            "-Xms${minOf(512, config.ramAllocationMb)}M",
+            "-Xms256M",
             "-Xmx${config.ramAllocationMb}M",
+            "-XX:+UseG1GC",
+            "-XX:MaxGCPauseMillis=50",
+            "-XX:MaxMetaspaceSize=256M",
+            "-XX:ReservedCodeCacheSize=128M",
             "-XX:+AllowUserSignalHandlers",
             "-Djava.home=${runtimeFolder.absolutePath}",
             "-Djava.io.tmpdir=${paths.internalTmpDir.absolutePath}",
             "-Djna.tmpdir=${paths.internalJnaDir.absolutePath}",
             "-Djava.library.path=${paths.internalNativeDir.absolutePath}:${paths.bundledNativeLibDir.absolutePath}:${runtimeFolder.absolutePath}/lib:${runtimeFolder.absolutePath}/lib/jli",
-            "-Dorg.lwjgl.librarypath=${paths.internalNativeDir.absolutePath}",
+            "-Dorg.lwjgl.librarypath=${paths.internalNativeDir.absolutePath}:${paths.bundledNativeLibDir.absolutePath}",
             "-Dorg.lwjgl.system.SharedLibraryExtractPath=${paths.internalLwjglDir.absolutePath}",
             "-Dorg.lwjgl.system.allocator=system",
-            "-Dorg.lwjgl.opengl.libname=${config.renderer.soName}",
+            "-Dorg.lwjgl.glfw.libname=$resolvedGlfwPath",
+            "-Dorg.lwjgl.opengl.libname=$resolvedRendererPath",
             "-Dorg.lwjgl.util.Debug=true",
             "-Dorg.lwjgl.util.DebugLoader=true",
             "-Djava.awt.headless=true",
@@ -165,7 +186,7 @@ object RuntimeBridge {
                 if (mavenName.contains(":")) mavenCoordToPath(mavenName) else ""
             }
 
-            if (relPath.isNotEmpty() && !relPath.contains("natives-linux")) {
+            if (relPath.isNotEmpty()) {
                 val libFile = File(paths.librariesDir, relPath)
                 if (libFile.exists()) {
                     classpathSet.add(libFile.absolutePath)
