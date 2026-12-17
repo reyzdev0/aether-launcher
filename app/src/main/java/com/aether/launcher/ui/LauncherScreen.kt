@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,7 +60,7 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
     // Clean Modrinth-inspired matte dark palette with Aether accent
     val bg = MaterialTheme.colorScheme.background
     val surface = MaterialTheme.colorScheme.surface.copy(alpha = state.glassOpacity.coerceIn(0.88f, 1f))
-    val surfaceElevated = Color(0xFF262A32)
+    val surfaceElevated = if (state.themePreset == LauncherThemePreset.LIGHT_MODE) Color(0xFFE8EBEF) else Color(0xFF262A32)
     val borderSubtle = Color.White.copy(alpha = 0.07f)
 
     Row(
@@ -102,7 +103,7 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
                     onOpenSettings = { viewModel.selectTab(3) },
                     onOpenAnnouncement = viewModel::openUpdateDialog
                 )
-                1 -> CompactVersionsTab(
+                1 -> InstancesTab(
                     state = state,
                     elevatedColor = surfaceElevated,
                     onSearchChange = viewModel::updateVersionSearch,
@@ -112,27 +113,30 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
                     onRefresh = {
                         viewModel.refreshInstalledVersions()
                         viewModel.loadMojangVersions()
-                    }
+                    },
+                    onPrepareFabric = viewModel::setFabricTargetMcVersion,
+                    onSelectLoader = viewModel::selectFabricLoaderVersion,
+                    onInstallFabric = viewModel::installFabricInstance
                 )
-                2 -> CompactModsAndLoadersTab(
+                2 -> ModsTab(
                     state = state,
                     elevatedColor = surfaceElevated,
-                    pathsSummary = viewModel.paths.rootDir.absolutePath,
-                    onSelectTargetMc = viewModel::setFabricTargetMcVersion,
-                    onSelectLoader = viewModel::selectFabricLoaderVersion,
-                    onInstallFabric = viewModel::installFabric,
-                    onRefreshFabricVersions = viewModel::loadFabricGameVersions,
+                    onQueryChange = viewModel::setModrinthQuery,
+                    onSortChange = viewModel::setModrinthSort,
+                    onLoadMore = viewModel::loadMoreModrinth,
+                    onInstall = viewModel::installModrinthMod,
+                    onDismissMessage = viewModel::dismissModrinthMessage,
                     onImportMod = viewModel::importModFromUri,
                     onToggleMod = viewModel::toggleModEnabled,
                     onDeleteMod = viewModel::deleteMod,
                     onRefreshMods = {
                         viewModel.refreshModsList()
                         viewModel.refreshInstalledVersions()
-                    }
+                    },
+                    onOpenInstances = { viewModel.selectTab(1) }
                 )
-                3 -> CompactSettingsAndThemeTab(
+                3 -> SettingsTab(
                     state = state,
-                    elevatedColor = surfaceElevated,
                     onThemeChange = viewModel::setThemePreset,
                     onOpacityChange = viewModel::setGlassOpacity,
                     onRamChange = viewModel::updateRam,
@@ -146,7 +150,9 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
                     onUpdateControls = viewModel::updateControlsSettings,
                     onAddCustomButton = viewModel::addCustomControlButton,
                     onRemoveButton = viewModel::removeControlButton,
-                    onResetControls = viewModel::resetControlsDefault
+                    onResetControls = viewModel::resetControlsDefault,
+                    onCheckUpdate = { viewModel.checkAppUpdate(true) },
+                    onOpenAnnouncement = viewModel::openUpdateDialog
                 )
             }
         }
@@ -482,7 +488,7 @@ private fun CompactHomeTab(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             MinimalQuickCard(
-                title = "Switch Version",
+                title = "Instances",
                 subtitle = "${state.installedVersionIds.size} installed",
                 icon = Icons.Rounded.Layers,
                 elevatedColor = elevatedColor,
@@ -491,7 +497,7 @@ private fun CompactHomeTab(
                 onClick = onOpenVersions
             )
             MinimalQuickCard(
-                title = "Manage Mods",
+                title = "Browse Mods",
                 subtitle = "$activeModsCount enabled",
                 icon = Icons.Rounded.Extension,
                 elevatedColor = elevatedColor,
@@ -612,903 +618,169 @@ private fun MinimalQuickCard(
 }
 
 @Composable
-private fun CompactVersionsTab(
+private fun InstancesTab(
     state: LauncherUiState,
     elevatedColor: Color,
     onSearchChange: (String) -> Unit,
     onToggleSnapshots: (Boolean) -> Unit,
     onSelectVersion: (String) -> Unit,
     onDownloadVersion: (String) -> Unit,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    onPrepareFabric: (String) -> Unit,
+    onSelectLoader: (String) -> Unit,
+    onInstallFabric: (String) -> Unit
 ) {
-    val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.secondary
+    val scheme = MaterialTheme.colorScheme
     val query = state.versionSearchQuery.trim()
+    var filter by rememberSaveable { mutableIntStateOf(0) }
+    var dialogVersionId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val vanillaFiltered = remember(state.versions, state.showSnapshots, query) {
+    val vanillaFiltered = remember(state.versions, state.showSnapshots, query, filter, state.installedVersionIds, state.partialVersionIds) {
         state.versions.filter { v ->
             val typeOk = state.showSnapshots || v.type == "release"
             val queryOk = query.isEmpty() || v.id.contains(query, ignoreCase = true)
-            typeOk && queryOk
+            val installedOk = filter == 0 || state.installedVersionIds.contains(v.id) || state.partialVersionIds.contains(v.id)
+            typeOk && queryOk && installedOk
         }
     }
     val moddedFiltered = remember(state.localModdedVersions, query) {
         if (query.isEmpty()) state.localModdedVersions
         else state.localModdedVersions.filter { it.id.contains(query, ignoreCase = true) }
     }
-    val combinedList = remember(moddedFiltered, vanillaFiltered) {
-        moddedFiltered + vanillaFiltered
-    }
+    val combinedList = remember(moddedFiltered, vanillaFiltered) { moddedFiltered + vanillaFiltered }
 
-    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Versions (${combinedList.size})", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(
-                    value = state.versionSearchQuery,
-                    onValueChange = onSearchChange,
-                    placeholder = { Text("Cari 1.21.10...", fontSize = 10.sp) },
-                    singleLine = true,
-                    textStyle = LocalTextStyle.current.copy(fontSize = 11.sp),
-                    modifier = Modifier.width(135.dp).height(44.dp)
-                )
-                Text("Snapshots", color = TextSecondary, fontSize = 10.sp)
-                Switch(
-                    checked = state.showSnapshots,
-                    onCheckedChange = onToggleSnapshots,
-                    modifier = Modifier.height(22.dp)
-                )
-                IconButton(onClick = onRefresh, modifier = Modifier.size(26.dp)) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = primary, modifier = Modifier.size(16.dp))
-                }
+            Text("Instances", color = scheme.onSurface, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            SegmentedControl(
+                options = listOf("All", "Installed"),
+                selectedIndex = filter,
+                onSelect = { filter = it }
+            )
+            Spacer(Modifier.weight(1f))
+            OutlinedTextField(
+                value = state.versionSearchQuery,
+                onValueChange = onSearchChange,
+                placeholder = { Text("Search 1.21.1...", fontSize = 11.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                textStyle = LocalTextStyle.current.copy(fontSize = 12.sp),
+                modifier = Modifier
+                    .width(170.dp)
+                    .heightIn(min = 46.dp)
+            )
+            Text("Snapshots", color = scheme.onSurfaceVariant, fontSize = 11.sp)
+            Switch(checked = state.showSnapshots, onCheckedChange = onToggleSnapshots)
+            IconButton(onClick = onRefresh, modifier = Modifier.size(30.dp)) {
+                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = scheme.onSurfaceVariant, modifier = Modifier.size(17.dp))
             }
         }
 
         if (state.isLoadingVersions) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = primary, modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                CircularProgressIndicator(color = scheme.primary, modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+            }
+        } else if (combinedList.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("Tidak ada versi yang cocok.", color = scheme.onSurfaceVariant, fontSize = 12.sp)
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(items = combinedList, key = { it.id }, contentType = { it.type }) { version ->
                     val isSelected = version.id == state.config.selectedVersion
                     val isComplete = state.installedVersionIds.contains(version.id)
                     val isPartial = state.partialVersionIds.contains(version.id)
+                    val isModded = version.type == "modded"
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isSelected) primary.copy(alpha = 0.14f) else elevatedColor)
-                            .border(1.dp, if (isSelected) primary else Color.Transparent, RoundedCornerShape(8.dp))
-                            .clickable { onSelectVersion(version.id) }
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                version.id,
-                                color = TextPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            StatusPill(
-                                text = version.loaderTag ?: version.type.uppercase(),
-                                color = when {
-                                    version.loaderTag != null -> Color(0xFFA855F7)
-                                    version.type == "release" -> secondary
-                                    else -> primary
-                                }
-                            )
-                            if (isComplete) {
-                                StatusPill(text = "READY", color = secondary)
-                            } else if (isPartial) {
-                                StatusPill(text = "PARTIAL", color = Color(0xFF38BDF8))
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isSelected) scheme.primary.copy(alpha = 0.12f) else elevatedColor)
+                            .border(1.dp, if (isSelected) scheme.primary else Color.Transparent, RoundedCornerShape(10.dp))
+                            .clickable {
+                                if (isModded) onSelectVersion(version.id) else dialogVersionId = version.id
                             }
-                        }
-
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(version.releaseTime, color = TextSecondary, fontSize = 10.sp)
-                            if (!isComplete && version.type != "modded") {
-                                IconButton(
-                                    onClick = {
-                                        onSelectVersion(version.id)
-                                        onDownloadVersion(version.id)
-                                    },
-                                    enabled = !state.isBusy,
-                                    modifier = Modifier.size(24.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Download, contentDescription = "Install", tint = primary, modifier = Modifier.size(15.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CompactModsAndLoadersTab(
-    state: LauncherUiState,
-    elevatedColor: Color,
-    pathsSummary: String,
-    onSelectTargetMc: (String) -> Unit,
-    onSelectLoader: (String) -> Unit,
-    onInstallFabric: () -> Unit,
-    onRefreshFabricVersions: () -> Unit,
-    onImportMod: (Uri) -> Unit,
-    onToggleMod: (ModItem) -> Unit,
-    onDeleteMod: (ModItem) -> Unit,
-    onRefreshMods: () -> Unit
-) {
-    val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.secondary
-
-    val jarPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            onImportMod(uri)
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(elevatedColor)
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = primary, modifier = Modifier.size(16.dp))
-                    Text("Fabric Loader Auto-Installer", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    StatusPill(text = "FABRIC META LIVE", color = primary)
-                    IconButton(onClick = onRefreshFabricVersions, modifier = Modifier.size(22.dp)) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Reload Fabric Versions", tint = primary, modifier = Modifier.size(14.dp))
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = state.fabricTargetMcVersion,
-                    onValueChange = onSelectTargetMc,
-                    label = { Text("MC Version (e.g. 1.21.10)", fontSize = 9.sp) },
-                    singleLine = true,
-                    textStyle = LocalTextStyle.current.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                    modifier = Modifier.width(155.dp)
-                )
-
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    state.fabricGameVersions.take(20).forEach { gameVer ->
-                        val selected = state.fabricTargetMcVersion == gameVer.version
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (selected) primary.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.25f))
-                                .border(1.dp, if (selected) primary else Color.Transparent, RoundedCornerShape(6.dp))
-                                .clickable { onSelectTargetMc(gameVer.version) }
-                                .padding(horizontal = 8.dp, vertical = 5.dp)
-                        ) {
-                            Text(gameVer.version, color = if (selected) primary else TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (state.isLoadingFabric) {
-                    Text("Fetching Fabric loaders for ${state.fabricTargetMcVersion}...", color = TextSecondary, fontSize = 10.sp, modifier = Modifier.weight(1f))
-                } else if (state.fabricLoaders.isEmpty()) {
-                    Text("No Fabric loader found for '${state.fabricTargetMcVersion}'", color = Color(0xFFF59E0B), fontSize = 10.sp, modifier = Modifier.weight(1f))
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        state.fabricLoaders.take(8).forEach { loader ->
-                            val selected = state.selectedFabricLoader == loader.version
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (selected) secondary.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.25f))
-                                    .border(1.dp, if (selected) secondary else Color.Transparent, RoundedCornerShape(6.dp))
-                                    .clickable { onSelectLoader(loader.version) }
-                                    .padding(horizontal = 7.dp, vertical = 4.dp)
-                            ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    loader.version,
-                                    color = if (selected) secondary else TextSecondary,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
+                                    version.id,
+                                    color = scheme.onSurface,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
+                                StatusPill(
+                                    text = version.loaderTag ?: version.type.uppercase(),
+                                    color = when {
+                                        version.loaderTag != null -> Color(0xFFA855F7)
+                                        version.type == "release" -> scheme.secondary
+                                        else -> scheme.primary
+                                    }
+                                )
+                                if (isComplete) {
+                                    StatusPill(text = "READY", color = scheme.primary)
+                                } else if (isPartial) {
+                                    StatusPill(text = "PARTIAL", color = Color(0xFF38BDF8))
+                                }
                             }
+                            Text(version.releaseTime, color = scheme.onSurfaceVariant, fontSize = 10.sp, maxLines = 1)
                         }
-                    }
-                }
-
-                Button(
-                    onClick = onInstallFabric,
-                    enabled = !state.isBusy && state.selectedFabricLoader.isNotEmpty(),
-                    colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = Color.Black),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    modifier = Modifier.height(30.dp)
-                ) {
-                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Install Fabric", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
-                }
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(elevatedColor)
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Mods Folder (${state.installedMods.size} files)", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SmallActionChip(
-                        text = "+ Import .jar",
-                        icon = Icons.Rounded.UploadFile,
-                        onClick = { jarPickerLauncher.launch(arrayOf("application/java-archive", "application/octet-stream", "*/*")) }
-                    )
-                    IconButton(onClick = onRefreshMods, modifier = Modifier.size(24.dp)) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh Mods", tint = primary, modifier = Modifier.size(15.dp))
-                    }
-                }
-            }
-
-            if (state.installedMods.isEmpty()) {
-                Text(
-                    "Belum ada mod di /minecraft/mods/. Klik '+ Import .jar' untuk memasukkan Fabric API, Sodium, Iris, OptiFabric, dll.",
-                    color = TextSecondary,
-                    fontSize = 10.sp
-                )
-            } else {
-                state.installedMods.forEach { mod ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(Color.Black.copy(alpha = 0.25f))
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                mod.displayName,
-                                color = if (mod.enabled) TextPrimary else TextSecondary,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        if (isSelected) {
+                            Text("Selected", color = scheme.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        } else {
+                            Icon(
+                                Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = scheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
                             )
-                            Text(
-                                "${mod.sizeKb} KB • ${if (mod.enabled) "ENABLED" else "DISABLED"}",
-                                color = if (mod.enabled) secondary else Color(0xFFF59E0B),
-                                fontSize = 9.sp
-                            )
-                        }
-
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Switch(
-                                checked = mod.enabled,
-                                onCheckedChange = { onToggleMod(mod) },
-                                modifier = Modifier.height(22.dp)
-                            )
-                            IconButton(onClick = { onDeleteMod(mod) }, modifier = Modifier.size(24.dp)) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = Color(0xFFF87171), modifier = Modifier.size(15.dp))
-                            }
                         }
                     }
                 }
             }
         }
+    }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(elevatedColor)
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text("OPTIFINE / FORGE / NEOFORGE GUIDE", color = primary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            Text("• OptiFine (Fabric): Import OptiFine_HD_U.jar + OptiFabric.jar lewat tombol '+ Import .jar' di atas.", color = TextSecondary, fontSize = 10.sp)
-            Text("• OptiFine / Forge Profile: Copy folder profil ke $pathsSummary/minecraft/versions/ lalu pilih di tab Versions.", color = TextSecondary, fontSize = 10.sp)
-        }
+    val dialogId = dialogVersionId
+    if (dialogId != null) {
+        val dialogVersion = state.versions.find { it.id == dialogId }
+            ?: MinecraftVersion(dialogId, "release", "", "")
+        InstanceDialog(
+            version = dialogVersion,
+            state = state,
+            onDismiss = { dialogVersionId = null },
+            onPrepareFabric = onPrepareFabric,
+            onSelectLoader = onSelectLoader,
+            onUseVersion = { id ->
+                dialogVersionId = null
+                onSelectVersion(id)
+            },
+            onInstallVanilla = { id ->
+                dialogVersionId = null
+                onSelectVersion(id)
+                onDownloadVersion(id)
+            },
+            onInstallFabric = { id ->
+                dialogVersionId = null
+                onInstallFabric(id)
+            }
+        )
     }
 }
 
 @Composable
-private fun CompactSettingsAndThemeTab(
-    state: LauncherUiState,
-    elevatedColor: Color,
-    onThemeChange: (LauncherThemePreset) -> Unit,
-    onOpacityChange: (Float) -> Unit,
-    onRamChange: (Int) -> Unit,
-    onRendererChange: (RendererBackend) -> Unit,
-    onRuntimeChange: (JavaRuntimeOption) -> Unit,
-    onDownloadRuntime: (JavaRuntimeOption) -> Unit,
-    onImportRuntime: (Uri, JavaRuntimeOption) -> Unit,
-    onImportNativeSo: (Uri) -> Unit,
-    onScaleChange: (Float) -> Unit,
-    onJvmArgsChange: (String) -> Unit,
-    onUpdateControls: (ControlsSettings) -> Unit,
-    onAddCustomButton: (String, String) -> Unit,
-    onRemoveButton: (String) -> Unit,
-    onResetControls: () -> Unit
-) {
-    val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.secondary
-    var pendingImportOption by remember { mutableStateOf(JavaRuntimeOption.JRE_21) }
-
-    val runtimePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            onImportRuntime(uri, pendingImportOption)
-        }
-    }
-
-    val nativeSoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            onImportNativeSo(uri)
-        }
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        item(key = "settings_header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Java Runtime Manager, Renderer & Theme", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                StatusPill(text = "AUTO-SAVED", color = secondary)
-            }
-        }
-        item(key = "settings_body") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-
-        // 1. Appearance / Theme Mode (Light / Dark / AMOLED)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(elevatedColor)
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Rounded.Palette, contentDescription = null, tint = primary, modifier = Modifier.size(16.dp))
-                Text("Tampilan & Tema (Light / Dark / AMOLED)", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(
-                    LauncherThemePreset.LIGHT_MODE to "Light Mode",
-                    LauncherThemePreset.AETHER_SLATE to "Dark Mode",
-                    LauncherThemePreset.AMOLED_MODE to "AMOLED Mode"
-                ).forEach { (preset, label) ->
-                    val selected = state.themePreset == preset
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (selected) primary.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.22f))
-                            .border(1.dp, if (selected) primary else Color.White.copy(alpha = 0.08f), RoundedCornerShape(8.dp))
-                            .clickable { onThemeChange(preset) }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(label, color = if (selected) primary else TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(elevatedColor)
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Rounded.Terminal, contentDescription = null, tint = primary, modifier = Modifier.size(16.dp))
-                    Text("Java Runtime ARM64 (Auto-Download / Import .tar.xz)", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-                StatusPill(text = "INTERNAL EXEC", color = secondary)
-            }
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                JavaRuntimeOption.entries.forEach { rt ->
-                    val selected = state.config.javaRuntime == rt
-                    val installed = state.installedRuntimes.contains(rt)
-
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (selected) primary.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.25f))
-                            .border(1.dp, if (selected) primary else Color.White.copy(alpha = 0.06f), RoundedCornerShape(8.dp))
-                            .clickable { onRuntimeChange(rt) }
-                            .padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(rt.label, color = if (selected) primary else TextPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                            StatusPill(
-                                text = if (installed) "INSTALLED" else "MISSING",
-                                color = if (installed) secondary else Color(0xFFF59E0B)
-                            )
-                        }
-                        Text(rt.description, color = TextSecondary, fontSize = 9.sp)
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-                            Button(
-                                onClick = { onDownloadRuntime(rt) },
-                                enabled = !state.isBusy,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (installed) Color.White.copy(alpha = 0.12f) else primary,
-                                    contentColor = if (installed) TextPrimary else Color.Black
-                                ),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                shape = RoundedCornerShape(6.dp),
-                                modifier = Modifier.weight(1f).height(26.dp)
-                            ) {
-                                Text(if (installed) "Reinstall" else "Download", fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    pendingImportOption = rt
-                                    runtimePickerLauncher.launch(arrayOf("*/*"))
-                                },
-                                enabled = !state.isBusy,
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                shape = RoundedCornerShape(6.dp),
-                                modifier = Modifier.height(26.dp)
-                            ) {
-                                Text("Import", fontSize = 9.sp, color = TextPrimary)
-                            }
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            OutlinedButton(
-                onClick = { nativeSoPickerLauncher.launch(arrayOf("*/*")) },
-                enabled = !state.isBusy,
-                shape = RoundedCornerShape(7.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                modifier = Modifier.fillMaxWidth().height(30.dp)
-            ) {
-                Icon(Icons.Rounded.Memory, contentDescription = null, modifier = Modifier.size(13.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(if (state.isBusy) state.statusText else "Import Native Renderer & GLFW (.so / .apk / .zip)", fontSize = 10.sp)
-            }
-            if (state.installedNativeSoFiles.isNotEmpty()) {
-                Text(
-                    text = "Native .so Ready (${state.installedNativeSoFiles.size}): ${state.installedNativeSoFiles.joinToString(", ")}",
-                    color = secondary,
-                    fontSize = 9.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            } else {
-                Text(
-                    text = "Native .so: Belum terpasang (Import APK Pojav/MojoLauncher atau akan auto-ekstrak saat Play)",
-                    color = TextSecondary,
-                    fontSize = 9.sp
-                )
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(elevatedColor)
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text("Graphics Renderer (LTW / GL4ES / Zink / ANGLE)", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                RendererBackend.entries.forEach { backend ->
-                    val selected = state.config.renderer == backend
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (selected) primary.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.25f))
-                            .border(1.dp, if (selected) primary else Color.White.copy(alpha = 0.06f), RoundedCornerShape(8.dp))
-                            .clickable { onRendererChange(backend) }
-                            .padding(7.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                            Text(backend.shortName, color = if (selected) primary else TextPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                            Text(backend.badge, color = primary, fontSize = 8.sp, fontWeight = FontWeight.Bold)
-                        }
-                        Text(backend.soName, color = TextSecondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
-                    }
-                }
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(elevatedColor)
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text("Launcher Theme & Glassmorphism", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                LauncherThemePreset.entries.forEach { preset ->
-                    val selected = state.themePreset == preset
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (selected) Color(preset.primaryHex).copy(alpha = 0.2f) else Color.Black.copy(alpha = 0.25f))
-                            .border(1.dp, if (selected) Color(preset.primaryHex) else Color.Transparent, RoundedCornerShape(8.dp))
-                            .clickable { onThemeChange(preset) }
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(Color(preset.primaryHex))
-                        )
-                        Text(preset.title, color = TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Card Opacity: ${(state.glassOpacity * 100).toInt()}%", color = TextSecondary, fontSize = 10.sp)
-                Slider(
-                    value = state.glassOpacity,
-                    onValueChange = onOpacityChange,
-                    valueRange = 0.65f..1.0f,
-                    modifier = Modifier.weight(1f).height(24.dp)
-                )
-            }
-        }
-
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(elevatedColor)
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("RAM Allocation", color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    Text("${state.config.ramAllocationMb} MB", color = primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-                Slider(
-                    value = state.config.ramAllocationMb.toFloat(),
-                    onValueChange = { onRamChange((it.toInt() / 256) * 256) },
-                    valueRange = 1024f..8192f,
-                    modifier = Modifier.height(24.dp)
-                )
-            }
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(elevatedColor)
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Resolution Scale", color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    Text("${(state.config.resolutionScale * 100).toInt()}%", color = primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-                Slider(
-                    value = state.config.resolutionScale,
-                    onValueChange = onScaleChange,
-                    valueRange = 0.5f..1.0f,
-                    modifier = Modifier.height(24.dp)
-                )
-            }
-        }
-
-        // Virtual Mouse, Touch Gestures & Custom Controls Card
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(elevatedColor)
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            var newBtnLabel by remember { mutableStateOf("") }
-            var newBtnKey by remember { mutableStateOf("KEY_F") }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Rounded.SportsEsports, contentDescription = null, tint = primary, modifier = Modifier.size(16.dp))
-                    Text("Virtual Mouse, Touch Gestures & Controls (WASD / A-Z / 1-9 / Symbols)", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-                OutlinedButton(onClick = onResetControls, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp), modifier = Modifier.height(24.dp)) {
-                    Text("Reset Layout", fontSize = 9.sp, color = TextPrimary)
-                }
-            }
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = 0.25f))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Virtual Mouse", color = TextPrimary, fontSize = 10.sp)
-                    Switch(
-                        checked = state.controls.virtualMouseEnabled,
-                        onCheckedChange = { onUpdateControls(state.controls.copy(virtualMouseEnabled = it)) },
-                        modifier = Modifier.height(22.dp)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = 0.25f))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Virtual Buttons", color = TextPrimary, fontSize = 10.sp)
-                    Switch(
-                        checked = state.controls.virtualControlsEnabled,
-                        onCheckedChange = { onUpdateControls(state.controls.copy(virtualControlsEnabled = it)) },
-                        modifier = Modifier.height(22.dp)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = 0.25f))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Touch Gestures", color = TextPrimary, fontSize = 10.sp)
-                    Switch(
-                        checked = state.controls.touchGesturesEnabled,
-                        onCheckedChange = { onUpdateControls(state.controls.copy(touchGesturesEnabled = it)) },
-                        modifier = Modifier.height(22.dp)
-                    )
-                }
-            }
-
-            // Mouse Cursor Style Selector
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Cursor Style:", color = TextSecondary, fontSize = 10.sp)
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    MouseCursorStyle.entries.forEach { style ->
-                        val selected = state.controls.mouseCursorStyle == style
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (selected) primary.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.25f))
-                                .border(1.dp, if (selected) primary else Color.Transparent, RoundedCornerShape(6.dp))
-                                .clickable { onUpdateControls(state.controls.copy(mouseCursorStyle = style)) }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Text(style.label, color = if (selected) primary else TextPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-
-            // Sensitivity, Button Opacity & Scale Sliders
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Mouse Sens: ${String.format("%.1fx", state.controls.mouseSensitivity)}", color = TextSecondary, fontSize = 9.sp)
-                    Slider(
-                        value = state.controls.mouseSensitivity,
-                        onValueChange = { onUpdateControls(state.controls.copy(mouseSensitivity = it)) },
-                        valueRange = 0.3f..3.0f,
-                        modifier = Modifier.height(22.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Btn Opacity: ${(state.controls.buttonOpacity * 100).toInt()}%", color = TextSecondary, fontSize = 9.sp)
-                    Slider(
-                        value = state.controls.buttonOpacity,
-                        onValueChange = { onUpdateControls(state.controls.copy(buttonOpacity = it)) },
-                        valueRange = 0.2f..1.0f,
-                        modifier = Modifier.height(22.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Btn Scale: ${(state.controls.buttonScale * 100).toInt()}%", color = TextSecondary, fontSize = 9.sp)
-                    Slider(
-                        value = state.controls.buttonScale,
-                        onValueChange = { onUpdateControls(state.controls.copy(buttonScale = it)) },
-                        valueRange = 0.6f..1.5f,
-                        modifier = Modifier.height(22.dp)
-                    )
-                }
-            }
-
-            // Add Custom Key Button (A-Z, 0-9, Symbols)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = newBtnLabel,
-                    onValueChange = { newBtnLabel = it },
-                    label = { Text("Label (e.g. F, /, @)", fontSize = 9.sp) },
-                    singleLine = true,
-                    textStyle = LocalTextStyle.current.copy(fontSize = 10.sp),
-                    modifier = Modifier.width(120.dp)
-                )
-                OutlinedTextField(
-                    value = newBtnKey,
-                    onValueChange = { newBtnKey = it },
-                    label = { Text("KeyCode (e.g. KEY_F, KEY_SLASH)", fontSize = 9.sp) },
-                    singleLine = true,
-                    textStyle = LocalTextStyle.current.copy(fontSize = 10.sp),
-                    modifier = Modifier.weight(1f)
-                )
-                Button(
-                    onClick = {
-                        onAddCustomButton(newBtnLabel, newBtnKey)
-                        newBtnLabel = ""
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = secondary, contentColor = Color.Black),
-                    shape = RoundedCornerShape(7.dp),
-                    modifier = Modifier.height(36.dp)
-                ) {
-                    Text("+ Add Key", fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            // Active Mapped Buttons Chips (tap X to remove)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                state.controls.buttons.forEach { b ->
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(Color.Black.copy(alpha = 0.35f))
-                            .padding(horizontal = 6.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text("${b.label}(${b.keyCode.removePrefix("KEY_")})", color = TextPrimary, fontSize = 9.sp)
-                        Text(
-                            "×",
-                            color = Color(0xFFF87171),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable { onRemoveButton(b.id) }
-                        )
-                    }
-                }
-            }
-        }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(elevatedColor)
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    OutlinedTextField(
-                        value = state.config.jvmArgs,
-                        onValueChange = onJvmArgsChange,
-                        label = { Text("JVM Arguments", fontSize = 10.sp) },
-                        textStyle = LocalTextStyle.current.copy(fontSize = 11.sp, fontFamily = FontFamily.Monospace),
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StatusPill(text: String, color: Color) {
+internal fun StatusPill(text: String, color: Color) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(4.dp))
@@ -1516,23 +788,6 @@ private fun StatusPill(text: String, color: Color) {
             .padding(horizontal = 5.dp, vertical = 1.dp)
     ) {
         Text(text, color = color, fontSize = 8.sp, fontWeight = FontWeight.ExtraBold)
-    }
-}
-
-@Composable
-private fun SmallActionChip(text: String, icon: ImageVector, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(7.dp))
-            .background(Color.Black.copy(alpha = 0.3f))
-            .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(7.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Icon(icon, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(13.dp))
-        Text(text, color = TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

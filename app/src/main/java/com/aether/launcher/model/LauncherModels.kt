@@ -38,6 +38,21 @@ data class ModItem(
     val sizeKb: Long
 )
 
+data class ModrinthProject(
+    val projectId: String,
+    val slug: String,
+    val title: String,
+    val description: String,
+    val author: String,
+    val downloads: Long,
+    val iconUrl: String?
+)
+
+data class ModrinthSearchPage(
+    val projects: List<ModrinthProject>,
+    val totalHits: Int
+)
+
 data class DownloadTaskItem(
     val url: String,
     val destinationPath: String,

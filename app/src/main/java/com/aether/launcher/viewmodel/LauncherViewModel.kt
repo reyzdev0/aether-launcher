@@ -13,6 +13,7 @@ import com.aether.launcher.core.RuntimeManager
 import com.aether.launcher.core.SelfUpdater
 import com.aether.launcher.model.*
 import com.aether.launcher.network.MojangRepository
+import com.aether.launcher.network.ModrinthRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
@@ -55,15 +56,26 @@ data class LauncherUiState(
     val selectedFabricLoader: String = "",
     val isLoadingFabric: Boolean = false,
     val installedMods: List<ModItem> = emptyList(),
+    val modrinthQuery: String = "",
+    val modrinthSort: String = "downloads",
+    val modrinthResults: List<ModrinthProject> = emptyList(),
+    val modrinthResultsMc: String = "",
+    val modrinthTargetMc: String = "",
+    val modrinthTargetIsFabric: Boolean = false,
+    val modrinthHasMore: Boolean = false,
+    val isSearchingModrinth: Boolean = false,
+    val modrinthMessage: String? = null,
+    val installingModProjects: Set<String> = emptySet(),
+    val modrinthInstalled: Map<String, String> = emptyMap(),
     val announcement: UpdateAnnouncement = UpdateAnnouncement(
-        versionCode = 19,
-        versionName = "v0.4.4",
-        title = "In-App Self-Updater (Update Tanpa Uninstall) & Persistent Keystore",
+        versionCode = 20,
+        versionName = "v0.5.0",
+        title = "Modrinth Mods, Instance Vanilla/Fabric & Settings Baru",
         date = "Dec 2026",
         highlights = listOf(
-            "Fix HTTP 404 Download JRE: Resolusi otomatis rilis ARM64 terbaru via GitHub Releases API + mirror cadangan.",
-            "In-Game Runtime Screen: Tombol PLAY langsung membuka layar game dengan SurfaceView, konsol JVM live, dan kontrol virtual.",
-            "Virtual Mouse (4 gaya pointer yang bisa diganti), Touch Gesture, & Full Keyboard A-Z / 1-9 / Simbol + Custom Button Mapper."
+            "Tab Mods sekarang browse & download langsung dari Modrinth (otomatis ikut dependency wajib seperti Fabric API).",
+            "Instances: klik versi Minecraft lalu pilih Vanilla atau Fabric, loader version dipilih di dialog yang sama.",
+            "Settings dirapikan dengan layout kategori ala Modrinth App, plus icon launcher baru."
         )
     ),
     val showUpdateDialog: Boolean = false,
@@ -80,7 +92,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val runtimeManager = RuntimeManager(application.applicationContext, paths)
     private val selfUpdater = SelfUpdater(application.applicationContext)
     private val repository = MojangRepository()
+    private val modrinth = ModrinthRepository()
     private var activeJob: Job? = null
+    private var modrinthSearchJob: Job? = null
+    private val modrinthIndexFile: File get() = File(paths.rootDir, "modrinth_index.json")
 
     private val _uiState = MutableStateFlow(LauncherUiState())
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
@@ -230,7 +245,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(activeTab = index) }
         when (index) {
             1 -> if (_uiState.value.installedVersionIds.isEmpty()) refreshInstalledVersions()
-            2 -> refreshModsList()
+            2 -> {
+                refreshModsList()
+                ensureModrinthLoaded()
+            }
             3 -> {
                 refreshInstalledRuntimes()
                 refreshInstalledNativeLibs()
@@ -561,7 +579,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     val stableVers = gameVers.filter { it.stable }
                     val listToUse = stableVers.ifEmpty { gameVers }
                     val currentTarget = _uiState.value.fabricTargetMcVersion
-                    val resolvedTarget = if (listToUse.any { it.version == currentTarget }) {
+                    val resolvedTarget = if (currentTarget.isNotBlank()) {
                         currentTarget
                     } else {
                         listToUse.firstOrNull()?.version ?: "1.21.10"
@@ -607,22 +625,27 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             _uiState.update { it.copy(isLoadingFabric = true) }
             repository.fetchFabricLoaders(mcVersion).fold(
                 onSuccess = { loaders ->
-                    val defaultLoader = loaders.firstOrNull { it.stable }?.version ?: loaders.firstOrNull()?.version ?: ""
-                    _uiState.update {
-                        it.copy(
-                            fabricLoaders = loaders,
-                            selectedFabricLoader = defaultLoader,
-                            isLoadingFabric = false
-                        )
+                    // Abaikan hasil basi kalau target MC sudah diganti selagi request berjalan.
+                    if (_uiState.value.fabricTargetMcVersion.trim() == mcVersion) {
+                        val defaultLoader = loaders.firstOrNull { it.stable }?.version ?: loaders.firstOrNull()?.version ?: ""
+                        _uiState.update {
+                            it.copy(
+                                fabricLoaders = loaders,
+                                selectedFabricLoader = defaultLoader,
+                                isLoadingFabric = false
+                            )
+                        }
                     }
                 },
                 onFailure = {
-                    _uiState.update {
-                        it.copy(
-                            fabricLoaders = emptyList(),
-                            selectedFabricLoader = "",
-                            isLoadingFabric = false
-                        )
+                    if (_uiState.value.fabricTargetMcVersion.trim() == mcVersion) {
+                        _uiState.update {
+                            it.copy(
+                                fabricLoaders = emptyList(),
+                                selectedFabricLoader = "",
+                                isLoadingFabric = false
+                            )
+                        }
                     }
                 }
             )
@@ -712,7 +735,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     sizeKb = maxOf(1L, file.length() / 1024L)
                 )
             }
-            _uiState.update { it.copy(installedMods = items) }
+            val index = modrinth.loadIndex(modrinthIndexFile)
+            val stillInstalled = index.filter { (_, name) ->
+                File(paths.modsDir, name).exists() || File(paths.modsDir, "$name.disabled").exists()
+            }
+            _uiState.update { it.copy(installedMods = items, modrinthInstalled = stillInstalled) }
         }
     }
 
@@ -765,6 +792,249 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (target.exists() && target.delete()) {
             refreshModsList()
             appendLog("[Mods] Deleted ${mod.fileName}")
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Instance: install Fabric (sekalian base Minecraft kalau belum ada)
+    // ---------------------------------------------------------------------------------------
+
+    fun installFabricInstance(mcVersion: String) {
+        if (_uiState.value.isBusy) return
+        val loaderVer = _uiState.value.selectedFabricLoader.trim()
+        if (mcVersion.isBlank() || loaderVer.isEmpty()) return
+
+        activeJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    progress = 0.02f,
+                    activeTab = 0,
+                    downloadStage = null,
+                    statusText = "Preparing Minecraft $mcVersion..."
+                )
+            }
+
+            if (!paths.isVersionFullyInstalled(mcVersion)) {
+                val base = _uiState.value.versions.find { it.id == mcVersion }
+                    ?: MinecraftVersion(mcVersion, "release", "", "")
+                val baseRes = repository.downloadFullVersion(
+                    version = base,
+                    paths = paths,
+                    onLog = { msg -> appendLog(msg) },
+                    onProgress = { stage ->
+                        _uiState.update {
+                            it.copy(
+                                downloadStage = stage,
+                                progress = stage.overallProgress * 0.85f,
+                                statusText = "[${stage.stageName}] ${stage.currentFileLabel}"
+                            )
+                        }
+                    }
+                )
+                if (baseRes.isFailure) {
+                    refreshInstalledVersions()
+                    val msg = baseRes.exceptionOrNull()?.message ?: "unknown error"
+                    appendLog("[Error] $msg")
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            downloadStage = null,
+                            progress = 0f,
+                            statusText = "Interrupted: $msg"
+                        )
+                    }
+                    return@launch
+                }
+            }
+
+            _uiState.update { it.copy(statusText = "Installing Fabric $loaderVer for MC $mcVersion...") }
+            val res = repository.installFabricProfile(
+                mcVersion = mcVersion,
+                loaderVersion = loaderVer,
+                paths = paths,
+                onLog = { msg -> appendLog(msg) },
+                onProgress = { stage ->
+                    _uiState.update {
+                        it.copy(
+                            downloadStage = stage,
+                            progress = stage.overallProgress,
+                            statusText = "[${stage.stageName}] ${stage.currentFileLabel}"
+                        )
+                    }
+                }
+            )
+
+            res.fold(
+                onSuccess = { profileId ->
+                    refreshInstalledVersions()
+                    val newConfig = _uiState.value.config.copy(selectedVersion = profileId)
+                    prefsManager.saveConfig(newConfig)
+                    _uiState.update {
+                        it.copy(
+                            config = newConfig,
+                            isBusy = false,
+                            downloadStage = null,
+                            progress = 0f,
+                            statusText = "Fabric profile $profileId ready!"
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    refreshInstalledVersions()
+                    appendLog("[Error] Fabric install failed: ${err.message}")
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            downloadStage = null,
+                            progress = 0f,
+                            statusText = "Fabric install failed: ${err.message}"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Modrinth
+    // ---------------------------------------------------------------------------------------
+
+    /** Versi Minecraft dasar + apakah instance aktif adalah profil Fabric. */
+    private fun resolveActiveTarget(): Pair<String, Boolean> {
+        val selected = _uiState.value.config.selectedVersion
+        val parent = paths.getParentVersionId(selected)
+        val isFabric = parent != null && selected.contains("fabric", ignoreCase = true)
+        return Pair(parent ?: selected, isFabric)
+    }
+
+    private fun ensureModrinthLoaded() {
+        viewModelScope.launch {
+            val target = withContext(Dispatchers.IO) { resolveActiveTarget() }
+            _uiState.update {
+                it.copy(modrinthTargetMc = target.first, modrinthTargetIsFabric = target.second)
+            }
+            val s = _uiState.value
+            if (s.modrinthResults.isEmpty() || s.modrinthResultsMc != target.first) {
+                runModrinthSearch(reset = true)
+            }
+        }
+    }
+
+    fun setModrinthQuery(query: String) {
+        _uiState.update { it.copy(modrinthQuery = query) }
+        modrinthSearchJob?.cancel()
+        modrinthSearchJob = viewModelScope.launch {
+            delay(450)
+            runModrinthSearch(reset = true)
+        }
+    }
+
+    fun setModrinthSort(sort: String) {
+        if (_uiState.value.modrinthSort == sort) return
+        _uiState.update { it.copy(modrinthSort = sort) }
+        modrinthSearchJob?.cancel()
+        modrinthSearchJob = viewModelScope.launch { runModrinthSearch(reset = true) }
+    }
+
+    fun loadMoreModrinth() {
+        val s = _uiState.value
+        if (s.isSearchingModrinth || !s.modrinthHasMore) return
+        modrinthSearchJob = viewModelScope.launch { runModrinthSearch(reset = false) }
+    }
+
+    fun dismissModrinthMessage() {
+        _uiState.update { it.copy(modrinthMessage = null) }
+    }
+
+    private suspend fun runModrinthSearch(reset: Boolean) {
+        var mc = _uiState.value.modrinthTargetMc
+        if (mc.isBlank()) {
+            val target = withContext(Dispatchers.IO) { resolveActiveTarget() }
+            mc = target.first
+            _uiState.update {
+                it.copy(modrinthTargetMc = target.first, modrinthTargetIsFabric = target.second)
+            }
+        }
+
+        val s = _uiState.value
+        val offset = if (reset) 0 else s.modrinthResults.size
+        _uiState.update { it.copy(isSearchingModrinth = true, modrinthMessage = null) }
+
+        modrinth.search(s.modrinthQuery, mc, s.modrinthSort, offset).fold(
+            onSuccess = { page ->
+                _uiState.update {
+                    val merged = if (reset) page.projects else it.modrinthResults + page.projects
+                    it.copy(
+                        modrinthResults = merged,
+                        modrinthResultsMc = mc,
+                        modrinthHasMore = page.projects.isNotEmpty() && merged.size < page.totalHits,
+                        isSearchingModrinth = false
+                    )
+                }
+            },
+            onFailure = { e ->
+                appendLog("[Modrinth] Search gagal: ${e.message}")
+                _uiState.update {
+                    it.copy(
+                        isSearchingModrinth = false,
+                        modrinthMessage = "Gagal memuat Modrinth: ${e.message ?: "cek koneksi internet"}"
+                    )
+                }
+            }
+        )
+    }
+
+    fun installModrinthMod(project: ModrinthProject) {
+        val state = _uiState.value
+        if (state.installingModProjects.contains(project.projectId)) return
+        if (!state.modrinthTargetIsFabric) {
+            _uiState.update {
+                it.copy(modrinthMessage = "Instance aktif bukan Fabric. Buka Instances, pilih versi, lalu install Fabric dulu.")
+            }
+            return
+        }
+        val mc = state.modrinthTargetMc
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    installingModProjects = it.installingModProjects + project.projectId,
+                    modrinthMessage = null
+                )
+            }
+            val res = modrinth.installMod(
+                projectId = project.projectId,
+                mcVersion = mc,
+                modsDir = paths.modsDir,
+                alreadyInstalled = _uiState.value.modrinthInstalled,
+                onLog = { msg -> appendLog(msg) }
+            )
+            res.fold(
+                onSuccess = { added ->
+                    val merged = _uiState.value.modrinthInstalled + added
+                    withContext(Dispatchers.IO) { modrinth.saveIndex(modrinthIndexFile, merged) }
+                    appendLog("[Modrinth] ${project.title} terpasang (${added.size} file).")
+                    _uiState.update {
+                        it.copy(
+                            installingModProjects = it.installingModProjects - project.projectId,
+                            modrinthInstalled = merged,
+                            modrinthMessage = "${project.title} terpasang" +
+                                if (added.size > 1) " beserta ${added.size - 1} dependency." else "."
+                        )
+                    }
+                    refreshModsList()
+                },
+                onFailure = { e ->
+                    appendLog("[Modrinth] Gagal install ${project.title}: ${e.message}")
+                    _uiState.update {
+                        it.copy(
+                            installingModProjects = it.installingModProjects - project.projectId,
+                            modrinthMessage = "Gagal install ${project.title}: ${e.message}"
+                        )
+                    }
+                }
+            )
         }
     }
 
