@@ -2,6 +2,7 @@ package com.aether.launcher.model
 
 enum class AccountType(val label: String) {
     MICROSOFT("Microsoft"),
+    ELY_BY("Ely.by"),
     OFFLINE("Offline")
 }
 
@@ -96,7 +97,9 @@ enum class LauncherThemePreset(
     EMERALD_VOID("Emerald Void", 0xFF10B981, 0xFF34D399, 0xFF070D0B, 0xFF0F1916),
     CRIMSON_CORE("Crimson Pulse", 0xFFF43F5E, 0xFFFB7185, 0xFF0E080B, 0xFF1A1015),
     AMETHYST_DUSK("Amethyst Dusk", 0xFFA855F7, 0xFF38BDF8, 0xFF0A0812, 0xFF141122),
-    AETHER_SLATE("Aether Minimal", 0xFF1BD96A, 0xFF38BDF8, 0xFF16181C, 0xFF1E2126)
+    AETHER_SLATE("Dark Mode", 0xFF1BD96A, 0xFF38BDF8, 0xFF16181C, 0xFF1E2126),
+    LIGHT_MODE("Light Mode", 0xFF10B981, 0xFF0284C7, 0xFFF3F4F6, 0xFFFFFFFF),
+    AMOLED_MODE("AMOLED Mode", 0xFF1BD96A, 0xFF38BDF8, 0xFF000000, 0xFF0A0C0F)
 }
 
 enum class MouseCursorStyle(val label: String) {

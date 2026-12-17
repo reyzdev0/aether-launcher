@@ -1030,6 +1030,42 @@ private fun CompactSettingsAndThemeTab(
         item(key = "settings_body") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
 
+        // 1. Appearance / Theme Mode (Light / Dark / AMOLED)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(elevatedColor)
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Rounded.Palette, contentDescription = null, tint = primary, modifier = Modifier.size(16.dp))
+                Text("Tampilan & Tema (Light / Dark / AMOLED)", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    LauncherThemePreset.LIGHT_MODE to "Light Mode",
+                    LauncherThemePreset.AETHER_SLATE to "Dark Mode",
+                    LauncherThemePreset.AMOLED_MODE to "AMOLED Mode"
+                ).forEach { (preset, label) ->
+                    val selected = state.themePreset == preset
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) primary.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.22f))
+                            .border(1.dp, if (selected) primary else Color.White.copy(alpha = 0.08f), RoundedCornerShape(8.dp))
+                            .clickable { onThemeChange(preset) }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(label, color = if (selected) primary else TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1108,32 +1144,33 @@ private fun CompactSettingsAndThemeTab(
                         }
                     }
                 }
-                OutlinedButton(
-                    onClick = { nativeSoPickerLauncher.launch(arrayOf("*/*")) },
-                    enabled = !state.isBusy,
-                    shape = RoundedCornerShape(7.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier.fillMaxWidth().height(28.dp)
-                ) {
-                    Icon(Icons.Rounded.Memory, contentDescription = null, modifier = Modifier.size(13.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (state.isBusy) state.statusText else "Import Native Renderer & GLFW (.so / .apk / .zip)", fontSize = 10.sp)
-                }
-                if (state.installedNativeSoFiles.isNotEmpty()) {
-                    Text(
-                        text = "Native .so Ready (${state.installedNativeSoFiles.size}): ${state.installedNativeSoFiles.joinToString(", ")}",
-                        color = secondary,
-                        fontSize = 9.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                } else {
-                    Text(
-                        text = "Native .so: Belum terpasang (Import APK Pojav/MojoLauncher atau akan auto-ekstrak saat Play)",
-                        color = TextSecondary,
-                        fontSize = 9.sp
-                    )
-                }
+            }
+            Spacer(Modifier.height(4.dp))
+            OutlinedButton(
+                onClick = { nativeSoPickerLauncher.launch(arrayOf("*/*")) },
+                enabled = !state.isBusy,
+                shape = RoundedCornerShape(7.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth().height(30.dp)
+            ) {
+                Icon(Icons.Rounded.Memory, contentDescription = null, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (state.isBusy) state.statusText else "Import Native Renderer & GLFW (.so / .apk / .zip)", fontSize = 10.sp)
+            }
+            if (state.installedNativeSoFiles.isNotEmpty()) {
+                Text(
+                    text = "Native .so Ready (${state.installedNativeSoFiles.size}): ${state.installedNativeSoFiles.joinToString(", ")}",
+                    color = secondary,
+                    fontSize = 9.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else {
+                Text(
+                    text = "Native .so: Belum terpasang (Import APK Pojav/MojoLauncher atau akan auto-ekstrak saat Play)",
+                    color = TextSecondary,
+                    fontSize = 9.sp
+                )
             }
         }
 
