@@ -6,12 +6,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import com.aether.launcher.model.LauncherThemePreset
 
-val TextPrimary = Color(0xFFF1F5F9)
-val TextSecondary = Color(0xFF94A3B8)
+val TextPrimary = Color(0xFFF4F6F8)
+val TextSecondary = Color(0xFF9BA3B0)
 
 @Composable
 fun AetherLauncherTheme(
-    preset: LauncherThemePreset = LauncherThemePreset.CRIMSON_CORE,
+    preset: LauncherThemePreset = LauncherThemePreset.AETHER_SLATE,
     content: @Composable () -> Unit
 ) {
     val primary = Color(preset.primaryHex)

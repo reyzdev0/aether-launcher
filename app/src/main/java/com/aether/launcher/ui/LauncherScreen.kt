@@ -56,24 +56,18 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
     val state by viewModel.uiState.collectAsState()
     var showAccountDialog by remember { mutableStateOf(false) }
 
-    val primary = MaterialTheme.colorScheme.primary
+    // Clean Modrinth-inspired matte dark palette with Aether accent
     val bg = MaterialTheme.colorScheme.background
-    val surface = MaterialTheme.colorScheme.surface.copy(alpha = state.glassOpacity)
-    val surfaceElevated = Color.White.copy(alpha = 0.05f)
-
-    val bgBrush = remember(primary, bg) {
-        Brush.radialGradient(
-            colors = listOf(primary.copy(alpha = 0.09f), bg),
-            radius = 1200f
-        )
-    }
+    val surface = MaterialTheme.colorScheme.surface.copy(alpha = state.glassOpacity.coerceIn(0.88f, 1f))
+    val surfaceElevated = Color(0xFF262A32)
+    val borderSubtle = Color.White.copy(alpha = 0.07f)
 
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .background(bgBrush)
-            .padding(8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            .background(bg)
+            .padding(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         CompactSidebar(
             activeTab = state.activeTab,
@@ -82,6 +76,7 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
             versionName = state.announcement.versionName,
             surfaceColor = surface,
             elevatedColor = surfaceElevated,
+            borderColor = borderSubtle,
             onProfileClick = { showAccountDialog = true },
             onAnnouncementClick = viewModel::openUpdateDialog
         )
@@ -92,16 +87,18 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(14.dp))
                 .background(surface)
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
-                .padding(12.dp)
+                .border(1.dp, borderSubtle, RoundedCornerShape(14.dp))
+                .padding(14.dp)
         ) {
             when (state.activeTab) {
                 0 -> CompactHomeTab(
                     state = state,
                     elevatedColor = surfaceElevated,
+                    borderColor = borderSubtle,
                     onPrimaryAction = viewModel::downloadOrLaunch,
                     onCancelAction = viewModel::cancelActiveTask,
                     onOpenVersions = { viewModel.selectTab(1) },
+                    onOpenMods = { viewModel.selectTab(2) },
                     onOpenSettings = { viewModel.selectTab(3) },
                     onOpenAnnouncement = viewModel::openUpdateDialog
                 )
@@ -190,71 +187,96 @@ private fun CompactSidebar(
     versionName: String,
     surfaceColor: Color,
     elevatedColor: Color,
+    borderColor: Color,
     onProfileClick: () -> Unit,
     onAnnouncementClick: () -> Unit
 ) {
     val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.secondary
 
     Column(
         modifier = Modifier
-            .width(148.dp)
+            .width(156.dp)
             .fillMaxHeight()
             .clip(RoundedCornerShape(14.dp))
             .background(surfaceColor)
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
-            .padding(8.dp),
+            .border(1.dp, borderColor, RoundedCornerShape(14.dp))
+            .padding(10.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // Minimal brand header
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable { onAnnouncementClick() }
-                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
             ) {
-                AppLogoBadge(modifier = Modifier.size(26.dp))
-                Spacer(Modifier.width(7.dp))
+                AppLogoBadge(modifier = Modifier.size(28.dp))
+                Spacer(Modifier.width(9.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("AETHER", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, color = TextPrimary, letterSpacing = 0.8.sp)
-                    Text("$versionName • JRE", fontSize = 9.sp, color = primary, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Aether",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = TextPrimary,
+                        letterSpacing = (-0.2).sp
+                    )
+                    Text(
+                        versionName,
+                        fontSize = 10.sp,
+                        color = TextSecondary,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
-                Icon(Icons.Rounded.Campaign, contentDescription = "News", tint = primary, modifier = Modifier.size(14.dp))
             }
 
-            HorizontalDivider(color = Color.White.copy(alpha = 0.06f), modifier = Modifier.padding(vertical = 2.dp))
+            Spacer(Modifier.height(6.dp))
 
-            CompactNavItem("Play", Icons.Rounded.PlayArrow, activeTab == 0) { onTabSelected(0) }
-            CompactNavItem("Versions", Icons.Rounded.Layers, activeTab == 1) { onTabSelected(1) }
-            CompactNavItem("Mods & Fabric", Icons.Rounded.Extension, activeTab == 2) { onTabSelected(2) }
-            CompactNavItem("Settings & JRE", Icons.Rounded.Tune, activeTab == 3) { onTabSelected(3) }
+            CompactNavItem("Home", Icons.Rounded.Home, activeTab == 0) { onTabSelected(0) }
+            CompactNavItem("Instances", Icons.Rounded.Layers, activeTab == 1) { onTabSelected(1) }
+            CompactNavItem("Mods", Icons.Rounded.Extension, activeTab == 2) { onTabSelected(2) }
+            CompactNavItem("Settings", Icons.Rounded.Settings, activeTab == 3) { onTabSelected(3) }
         }
 
+        // Minimal profile card at bottom
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
                 .background(elevatedColor)
+                .border(1.dp, borderColor, RoundedCornerShape(10.dp))
                 .clickable { onProfileClick() }
-                .padding(7.dp),
+                .padding(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(24.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(secondary.copy(alpha = 0.2f)),
+                    .size(26.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(primary.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.Person, contentDescription = null, tint = secondary, modifier = Modifier.size(15.dp))
+                Icon(Icons.Rounded.Person, contentDescription = null, tint = primary, modifier = Modifier.size(15.dp))
             }
-            Spacer(Modifier.width(7.dp))
+            Spacer(Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(profile.username, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(profile.accountType.label, color = TextSecondary, fontSize = 9.sp)
+                Text(
+                    profile.username,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    profile.accountType.label,
+                    color = TextSecondary,
+                    fontSize = 9.sp
+                )
             }
+            Icon(Icons.Rounded.UnfoldMore, contentDescription = "Switch Account", tint = TextSecondary, modifier = Modifier.size(14.dp))
         }
     }
 }
@@ -262,22 +284,27 @@ private fun CompactSidebar(
 @Composable
 private fun CompactNavItem(label: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
     val primary = MaterialTheme.colorScheme.primary
-    val bg = if (selected) primary.copy(alpha = 0.16f) else Color.Transparent
-    val color = if (selected) primary else TextSecondary
+    val bg = if (selected) primary.copy(alpha = 0.14f) else Color.Transparent
+    val contentColor = if (selected) primary else TextSecondary
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(32.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .height(36.dp)
+            .clip(RoundedCornerShape(10.dp))
             .background(bg)
             .clickable { onClick() }
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(label, color = color, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, fontSize = 12.sp)
+        Icon(icon, contentDescription = label, tint = contentColor, modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(
+            label,
+            color = if (selected) TextPrimary else TextSecondary,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            fontSize = 12.sp
+        )
     }
 }
 
@@ -285,196 +312,301 @@ private fun CompactNavItem(label: String, icon: ImageVector, selected: Boolean, 
 private fun CompactHomeTab(
     state: LauncherUiState,
     elevatedColor: Color,
+    borderColor: Color,
     onPrimaryAction: () -> Unit,
     onCancelAction: () -> Unit,
     onOpenVersions: () -> Unit,
+    onOpenMods: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAnnouncement: () -> Unit
 ) {
     val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.secondary
     val isInstalled = state.installedVersionIds.contains(state.config.selectedVersion)
     val isPartial = state.partialVersionIds.contains(state.config.selectedVersion)
     val isRuntimeReady = state.installedRuntimes.contains(state.config.javaRuntime)
     val activeModsCount = state.installedMods.count { it.enabled }
     val logListState = rememberLazyListState()
+    var showConsole by remember { mutableStateOf(false) }
 
-    LaunchedEffect(state.consoleLogs.size) {
-        if (state.consoleLogs.isNotEmpty()) {
+    LaunchedEffect(state.consoleLogs.size, showConsole) {
+        if (showConsole && state.consoleLogs.isNotEmpty()) {
             logListState.scrollToItem(state.consoleLogs.size - 1)
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // 1. Minimal Top Bar (Greeting + Update Badge)
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .background(primary.copy(alpha = 0.12f))
-                .border(1.dp, primary.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
-                .clickable { onOpenAnnouncement() }
-                .padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
-                StatusPill(text = if (state.remoteRelease?.isNewer == true) "NEW ${state.remoteRelease.versionName}" else "UPDATE ${state.announcement.versionName}", color = if (state.remoteRelease?.isNewer == true) secondary else primary)
-                Text(
-                    text = state.announcement.title,
-                    color = TextPrimary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Text("Changelog >", color = primary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(primary.copy(alpha = 0.14f), secondary.copy(alpha = 0.08f))
-                    )
-                )
-                .border(1.dp, primary.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        state.config.selectedVersion,
-                        color = TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    when {
-                        isInstalled && isRuntimeReady -> StatusPill("ALL READY", secondary)
-                        isInstalled && !isRuntimeReady -> StatusPill("NEEDS ${state.config.javaRuntime.label}", Color(0xFFF59E0B))
-                        isPartial -> StatusPill("NEEDS BASE JAR", Color(0xFF38BDF8))
-                        else -> StatusPill("NOT INSTALLED", Color(0xFFF59E0B))
-                    }
-                }
+            Column {
                 Text(
-                    "${state.config.renderer.shortName} • ${state.config.javaRuntime.label} (${if (isRuntimeReady) "OK" else "Missing"}) • ${state.config.ramAllocationMb}MB • $activeModsCount Mods",
+                    "Jump back in",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    letterSpacing = (-0.2).sp
+                )
+                Text(
+                    "Selected instance ready for launch",
                     color = TextSecondary,
                     fontSize = 11.sp
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SmallActionChip(text = "Version", icon = Icons.Rounded.SwapHoriz, onClick = onOpenVersions)
-                SmallActionChip(text = "JRE / Renderer", icon = Icons.Rounded.Memory, onClick = onOpenSettings)
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(elevatedColor)
+                    .border(1.dp, borderColor, RoundedCornerShape(99.dp))
+                    .clickable { onOpenAnnouncement() }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(if (state.remoteRelease?.isNewer == true) Color(0xFFF59E0B) else primary)
+                )
+                Text(
+                    text = if (state.remoteRelease?.isNewer == true) "Update ${state.remoteRelease.versionName}" else state.announcement.versionName,
+                    color = TextPrimary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
 
-        Column(
+        // 2. Modrinth-style Hero Instance Card
+        Row(
             modifier = Modifier
-                .weight(1f)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color.Black.copy(alpha = 0.45f))
-                .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(10.dp))
-                .padding(8.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(elevatedColor)
+                .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+            // Instance Icon
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(primary.copy(alpha = 0.14f))
+                    .border(1.dp, primary.copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
             ) {
-                Text("SYSTEM, RUNTIME & MODLOADER CONSOLE", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                Text(if (isRuntimeReady) "${state.config.javaRuntime.label} Active" else "No JRE", color = if (isRuntimeReady) secondary else Color(0xFFF59E0B), fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                AppLogoBadge(modifier = Modifier.size(34.dp))
             }
-            Spacer(Modifier.height(4.dp))
-            LazyColumn(state = logListState, modifier = Modifier.fillMaxSize()) {
-                items(state.consoleLogs) { log ->
+
+            // Instance Title + Status Pills
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    state.config.selectedVersion,
+                    color = TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                ) {
+                    when {
+                        isInstalled && isRuntimeReady -> StatusPill("Ready", primary)
+                        isInstalled && !isRuntimeReady -> StatusPill("Needs ${state.config.javaRuntime.label}", Color(0xFFF59E0B))
+                        isPartial -> StatusPill("Sync Base", Color(0xFF38BDF8))
+                        else -> StatusPill("Not Installed", Color(0xFFF59E0B))
+                    }
+                    StatusPill(state.config.renderer.shortName, Color(0xFF9BA3B0))
+                    StatusPill("${state.config.ramAllocationMb} MB", Color(0xFF9BA3B0))
+                    StatusPill("$activeModsCount Mods", Color(0xFF9BA3B0))
+                }
+            }
+
+            // Primary Action Buttons
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (state.isBusy) {
+                    OutlinedButton(
+                        onClick = onCancelAction,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(40.dp)
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Cancel", modifier = Modifier.size(16.dp), tint = Color(0xFFF87171))
+                    }
+                }
+
+                Button(
+                    onClick = onPrimaryAction,
+                    enabled = !state.isBusy,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = primary,
+                        contentColor = Color(0xFF0A0F0C)
+                    ),
+                    modifier = Modifier.height(40.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isInstalled && isRuntimeReady) Icons.Rounded.PlayArrow else Icons.Rounded.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
                     Text(
-                        text = log,
-                        color = when {
-                            log.contains("[Error]") -> Color(0xFFF87171)
-                            log.contains("[Done]") -> secondary
-                            log.contains("[Runtime]") || log.contains("[Fabric]") || log.contains("[Mods]") || log.contains("[Bridge]") -> primary
-                            else -> Color(0xFFCBD5E1)
+                        text = when {
+                            state.isBusy -> "Loading..."
+                            isInstalled && isRuntimeReady -> "Play"
+                            isInstalled && !isRuntimeReady -> "Get JRE"
+                            isPartial -> "Sync"
+                            else -> "Install"
                         },
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        lineHeight = 13.sp
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
                     )
                 }
             }
         }
 
+        // 3. Quick Action Row (Minimalist Cards)
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(elevatedColor)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(state.statusText, color = TextSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(4.dp))
-                LinearProgressIndicator(
-                    progress = { if (state.isBusy) state.progress else 0f },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(CircleShape),
-                    color = secondary,
-                    trackColor = Color.White.copy(alpha = 0.08f)
+            MinimalQuickCard(
+                title = "Switch Version",
+                subtitle = "${state.installedVersionIds.size} installed",
+                icon = Icons.Rounded.Layers,
+                elevatedColor = elevatedColor,
+                borderColor = borderColor,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenVersions
+            )
+            MinimalQuickCard(
+                title = "Manage Mods",
+                subtitle = "$activeModsCount enabled",
+                icon = Icons.Rounded.Extension,
+                elevatedColor = elevatedColor,
+                borderColor = borderColor,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenMods
+            )
+            MinimalQuickCard(
+                title = "Runtime & Graphics",
+                subtitle = "${state.config.javaRuntime.label} • ${state.config.renderer.shortName}",
+                icon = Icons.Rounded.Tune,
+                elevatedColor = elevatedColor,
+                borderColor = borderColor,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenSettings
+            )
+        }
+
+        // 4. Collapsible Console & Progress Footer (clean by default, expands when needed)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFF121417))
+                .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                .padding(10.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showConsole = !showConsole },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Rounded.Terminal, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(14.dp))
+                    Text(
+                        if (showConsole) "Console Output" else state.statusText,
+                        color = if (showConsole) TextPrimary else TextSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    if (showConsole) "Hide" else "Show Logs (${state.consoleLogs.size})",
+                    color = primary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
 
             if (state.isBusy) {
-                OutlinedButton(
-                    onClick = onCancelAction,
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    modifier = Modifier.height(34.dp)
-                ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Cancel", modifier = Modifier.size(15.dp), tint = Color(0xFFF87171))
-                    Spacer(Modifier.width(4.dp))
-                    Text("CANCEL", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF87171))
-                }
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { state.progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape),
+                    color = primary,
+                    trackColor = Color.White.copy(alpha = 0.08f)
+                )
             }
 
-            Button(
-                onClick = onPrimaryAction,
-                enabled = !state.isBusy,
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isInstalled && isRuntimeReady) secondary else primary,
-                    contentColor = Color.Black
-                ),
-                modifier = Modifier.height(34.dp)
-            ) {
-                Icon(
-                    imageVector = if (isInstalled && isRuntimeReady) Icons.Rounded.PlayArrow else Icons.Rounded.Download,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    text = when {
-                        state.isBusy -> "SYNCING..."
-                        isInstalled && isRuntimeReady -> "PLAY"
-                        isInstalled && !isRuntimeReady -> "GET ${state.config.javaRuntime.label}"
-                        isPartial -> "SYNC BASE"
-                        else -> "INSTALL"
-                    },
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 12.sp
-                )
+            if (showConsole) {
+                Spacer(Modifier.height(6.dp))
+                LazyColumn(state = logListState, modifier = Modifier.fillMaxSize()) {
+                    items(state.consoleLogs) { log ->
+                        Text(
+                            text = log,
+                            color = when {
+                                log.contains("[Error]") || log.contains("ERROR") || log.contains("CRASH") -> Color(0xFFF87171)
+                                log.contains("[Done]") -> primary
+                                log.contains("[Runtime]") || log.contains("[Fabric]") || log.contains("[Mods]") || log.contains("[Bridge]") -> Color(0xFF38BDF8)
+                                else -> Color(0xFFCBD5E1)
+                            },
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            lineHeight = 14.sp
+                        )
+                    }
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun MinimalQuickCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    elevatedColor: Color,
+    borderColor: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(elevatedColor)
+            .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = primary, modifier = Modifier.size(16.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = TextSecondary, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

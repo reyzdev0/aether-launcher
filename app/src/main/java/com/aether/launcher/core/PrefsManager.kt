@@ -19,8 +19,8 @@ class PrefsManager(context: Context) {
     )
 
     fun loadAll(): SavedPreferences {
-        val themeName = prefs.getString("theme_preset", LauncherThemePreset.CRIMSON_CORE.name)
-        val theme = LauncherThemePreset.entries.find { it.name == themeName } ?: LauncherThemePreset.CRIMSON_CORE
+        val themeName = prefs.getString("theme_preset", LauncherThemePreset.AETHER_SLATE.name)
+        val theme = LauncherThemePreset.entries.find { it.name == themeName } ?: LauncherThemePreset.AETHER_SLATE
 
         val glassOpacity = prefs.getFloat("glass_opacity", 0.85f)
 
