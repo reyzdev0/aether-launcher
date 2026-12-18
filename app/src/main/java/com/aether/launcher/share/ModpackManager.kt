@@ -25,8 +25,8 @@ import java.util.zip.ZipOutputStream
  *
  * Isi arsip (ZIP biasa):
  *  - manifest.json   : nama, versi Minecraft, loader, daftar mod (+ hash, URL Modrinth)
- *  - config/...      : isi folder config
- *  - embedded/*.jar  : mod yang tidak ada di Modrinth (hanya pada ekspor file lengkap)
+ *  - config/<path>    : isi folder config
+ *  - embedded/NAMA.jar : mod yang tidak ada di Modrinth (hanya pada ekspor file lengkap)
  */
 class ModpackManager(private val paths: AetherPaths) {
 
