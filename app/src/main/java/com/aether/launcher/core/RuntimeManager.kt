@@ -132,6 +132,9 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val tempArchive = File(context.cacheDir, "${option.folderName}_pkg")
         try {
+            if (hasBundledRuntime(option)) {
+                return@withContext installBundledRuntime(option, onLog, onProgress)
+            }
             onLog("[Runtime] Resolving live ${option.label} ARM64 release URLs from GitHub...")
             onProgress(DownloadStageProgress("Resolving ${option.label}", 0.03f, "Querying mirrors...", 0, 1, 0L))
 
@@ -296,6 +299,11 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
                     entry = zis.nextEntry
                 }
             }
+            // Paket "split" gaya Pojav/Mojo: universal.tar.xz + bin-<arch>.tar.xz di dalam zip.
+            if (File(targetDir, "universal.tar.xz").exists()) {
+                installSplitPackage(targetDir, option, onLog)
+                return
+            }
             // If the ZIP wrapped an inner .tar.xz / .tar.gz archive (e.g. GitHub Actions artifact zip), unpack it!
             val innerTar = targetDir.listFiles()?.firstOrNull {
                 it.isFile && (it.name.endsWith(".tar.xz") || it.name.endsWith(".tar.gz") || it.name.endsWith(".tgz"))
@@ -332,6 +340,119 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
         val execCount = markBinariesExecutable(targetDir)
         onLog("[Runtime] Marked $execCount native binaries & shared libraries executable (+x).")
         validateAndroidElfCompatibility(targetDir, option)
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Runtime format split (universal + bin-<arch>) dan runtime bawaan APK
+    // ---------------------------------------------------------------------------------------
+
+    private fun bundledAssetDir(option: JavaRuntimeOption) = "runtimes/jre${option.major}"
+
+    private fun bundledParts(option: JavaRuntimeOption): List<String> = try {
+        context.assets.list(bundledAssetDir(option))?.toList().orEmpty()
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    fun hasBundledRuntime(option: JavaRuntimeOption): Boolean = bundledParts(option).contains("universal.tar.xz")
+
+    /** Pilih bin-<arch>.tar.xz yang cocok dengan ABI perangkat (urutan preferensi sistem). */
+    private fun pickArchPart(available: Collection<String>): String? {
+        for (abi in Build.SUPPORTED_ABIS) {
+            val name = when (abi) {
+                "arm64-v8a" -> "bin-arm64.tar.xz"
+                "armeabi-v7a" -> "bin-arm.tar.xz"
+                "x86_64" -> "bin-x86_64.tar.xz"
+                "x86" -> "bin-x86.tar.xz"
+                else -> null
+            }
+            if (name != null && available.contains(name)) return name
+        }
+        return null
+    }
+
+    private fun installBundledRuntime(
+        option: JavaRuntimeOption,
+        onLog: (String) -> Unit,
+        onProgress: (DownloadStageProgress) -> Unit
+    ): Result<Unit> {
+        return try {
+            val dir = bundledAssetDir(option)
+            val archPart = pickArchPart(bundledParts(option))
+                ?: return Result.failure(Exception("Runtime bawaan ${option.label} tidak punya build untuk ABI perangkat ini."))
+
+            onLog("[Runtime] Memasang ${option.label} bawaan APK ($archPart)...")
+            val target = paths.getRuntimeDir(option)
+            if (target.exists()) target.deleteRecursively()
+            target.mkdirs()
+
+            listOf("universal.tar.xz", archPart).forEachIndexed { i, name ->
+                onProgress(DownloadStageProgress("Installing ${option.label}", 0.15f + 0.4f * i, name, i, 2, 0L))
+                context.assets.open("$dir/$name").use { untarInto(it, name, target) }
+            }
+
+            onProgress(DownloadStageProgress("Finalizing ${option.label}", 0.9f, "Setting permissions", 1, 1, 0L))
+            finishRuntimeInstall(target, option, onLog)
+            onProgress(DownloadStageProgress("Runtime Ready", 1.0f, "${option.label} Installed", 1, 1, 0L))
+            onLog("[Done] ${option.label} terpasang dari APK (tanpa download).")
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun installSplitPackage(targetDir: File, option: JavaRuntimeOption, onLog: (String) -> Unit) {
+        val parts = targetDir.listFiles()?.filter { it.isFile && it.name.endsWith(".tar.xz") }.orEmpty()
+        val archName = pickArchPart(parts.map { it.name })
+            ?: throw Exception("Paket runtime ini tidak punya build untuk ABI perangkat (${Build.SUPPORTED_ABIS.joinToString()}).")
+        val universalTmp = File(context.cacheDir, "split_universal.tar.xz")
+        val archTmp = File(context.cacheDir, "split_arch.tar.xz")
+        try {
+            File(targetDir, "universal.tar.xz").copyTo(universalTmp, overwrite = true)
+            File(targetDir, archName).copyTo(archTmp, overwrite = true)
+            targetDir.deleteRecursively()
+            targetDir.mkdirs()
+            onLog("[Runtime] Paket split terdeteksi: universal + $archName")
+            universalTmp.inputStream().use { untarInto(it, universalTmp.name, targetDir) }
+            archTmp.inputStream().use { untarInto(it, archTmp.name, targetDir) }
+        } finally {
+            universalTmp.delete()
+            archTmp.delete()
+        }
+        finishRuntimeInstall(targetDir, option, onLog)
+    }
+
+    private fun finishRuntimeInstall(targetDir: File, option: JavaRuntimeOption, onLog: (String) -> Unit) {
+        flattenSingleRootFolderIfNeeded(targetDir)
+        val execCount = markBinariesExecutable(targetDir)
+        onLog("[Runtime] Marked $execCount native binaries & shared libraries executable (+x).")
+        validateAndroidElfCompatibility(targetDir, option)
+    }
+
+    /** Ekstrak tar.xz / tar.gz ke [dest] tanpa menghapus isi yang sudah ada (untuk menggabungkan beberapa bagian). */
+    private fun untarInto(input: InputStream, fileName: String, dest: File) {
+        val buffered = BufferedInputStream(input)
+        val lower = fileName.lowercase()
+        val decompressed: InputStream =
+            if (lower.endsWith(".tar.gz") || lower.endsWith(".tgz")) GzipCompressorInputStream(buffered)
+            else XZCompressorInputStream(buffered)
+        val root = dest.canonicalFile
+
+        TarArchiveInputStream(decompressed).use { tis ->
+            var entry = tis.nextEntry
+            while (entry != null) {
+                val out = File(dest, entry.name).canonicalFile
+                if (out.path.startsWith(root.path)) {
+                    if (entry.isDirectory) {
+                        out.mkdirs()
+                    } else if (!entry.isSymbolicLink) {
+                        out.parentFile?.mkdirs()
+                        out.outputStream().use { tis.copyTo(it) }
+                    }
+                }
+                entry = tis.nextEntry
+            }
+        }
     }
 
     private fun flattenSingleRootFolderIfNeeded(targetDir: File) {

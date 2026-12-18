@@ -104,7 +104,7 @@ data class LauncherUiState(
         title = "JRE 25, Akun Microsoft & Ely.by, Modpack, Server Status",
         date = "Dec 2026",
         highlights = listOf(
-            "JRE 25: pilihan Java Auto / 17 / 21 / 25, Minecraft 26.x otomatis memakai JRE 25.",
+            "JRE 25 sudah dibundel di APK (arm64 & arm), terpasang otomatis saat dibutuhkan. Pilihan Java Auto / 17 / 21 / 25, Minecraft 26.x otomatis memakai JRE 25.",
             "Account Manager: Offline, Microsoft, dan Ely.by (skin & cape), skin head tampil di sidebar.",
             "Modpack .aetherpack (file atau kode 6 digit), menu Servers, floating menu in-game, layout kontrol .json, dan cursor dinamis."
         )
