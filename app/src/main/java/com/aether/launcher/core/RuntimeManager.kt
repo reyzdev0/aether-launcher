@@ -30,6 +30,18 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
         return Build.SUPPORTED_64_BIT_ABIS?.isNotEmpty() == true
     }
 
+    private fun getPrimaryUrls(option: JavaRuntimeOption): List<String> {
+        return when (option) {
+            JavaRuntimeOption.JRE_21 -> listOf(
+                "https://github.com/MojoLauncher/android-openjdk-build-17-25/releases/download/rolling/jre21-pojav.zip"
+            )
+            JavaRuntimeOption.JRE_17 -> listOf(
+                "https://github.com/MojoLauncher/android-openjdk-build-17-25/releases/download/rolling/jre17-pojav.zip"
+            )
+            else -> emptyList()
+        }
+    }
+
     private fun resolveDynamicUrlsFromGitHub(option: JavaRuntimeOption): List<String> {
         val majorTags = when (option) {
             JavaRuntimeOption.JRE_25 -> listOf("jre25", "jre-25", "jdk25", "java25", "openjdk25")
@@ -98,11 +110,13 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
             when (option) {
                 JavaRuntimeOption.JRE_25 -> if (customUrl.startsWith("http")) listOf(customUrl) else emptyList()
                 JavaRuntimeOption.JRE_21 -> listOf(
+                    "https://github.com/MojoLauncher/android-openjdk-build-17-25/releases/download/rolling/jre21-pojav.zip",
                     "https://github.com/QuestCraftPlusPlus/android-openjdk-build-multiarch/releases/download/jre21-20250404/JRE-21.zip",
                     "https://nightly.link/PojavLauncherTeam/android-openjdk-build-multiarch/actions/runs/8216398145/jre21-aarch64.zip",
                     "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre17-ec28559/jre17-arm64-20210825-release.tar.xz"
                 )
                 JavaRuntimeOption.JRE_17 -> listOf(
+                    "https://github.com/MojoLauncher/android-openjdk-build-17-25/releases/download/rolling/jre17-pojav.zip",
                     "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre17-ec28559/jre17-arm64-20210825-release.tar.xz"
                 )
                 JavaRuntimeOption.JRE_8 -> listOf(
@@ -113,13 +127,15 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
             when (option) {
                 JavaRuntimeOption.JRE_25 -> emptyList()
                 JavaRuntimeOption.JRE_21 -> listOf(
-                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre17-ec28559/jre17-arm-20210825-release.tar.xz"
+                    "https://github.com/MojoLauncher/android-openjdk-build-17-25/releases/download/rolling/jre21-pojav.zip",
+                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre17-ec28559/jre17-arm64-20210825-release.tar.xz"
                 )
                 JavaRuntimeOption.JRE_17 -> listOf(
-                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre17-ec28559/jre17-arm-20210825-release.tar.xz"
+                    "https://github.com/MojoLauncher/android-openjdk-build-17-25/releases/download/rolling/jre17-pojav.zip",
+                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre17-ec28559/jre17-arm64-20210825-release.tar.xz"
                 )
                 JavaRuntimeOption.JRE_8 -> listOf(
-                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre8-pojav/jre8-arm-20210825-release.tar.xz"
+                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre8-pojav/jre8-arm64-20210825-release.tar.xz"
                 )
             }
         }
@@ -135,17 +151,18 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
             if (hasBundledRuntime(option)) {
                 return@withContext installBundledRuntime(option, onLog, onProgress)
             }
-            onLog("[Runtime] Resolving live ${option.label} ARM64 release URLs from GitHub...")
+            onLog("[Runtime] Resolving live ${option.label} release URLs...")
             onProgress(DownloadStageProgress("Resolving ${option.label}", 0.03f, "Querying mirrors...", 0, 1, 0L))
 
-            val urls = (resolveDynamicUrlsFromGitHub(option) + getFallbackUrls(option)).distinct()
+            val primary = getPrimaryUrls(option)
+            val urls = (primary + resolveDynamicUrlsFromGitHub(option) + getFallbackUrls(option)).distinct()
             var downloaded = false
             var resolvedFilename = "${option.folderName}.tar.xz"
             var lastError: Exception? = null
 
             for ((idx, url) in urls.withIndex()) {
                 try {
-                    onLog("[Runtime] Downloading ${option.label} ARM64 (Mirror ${idx + 1}/${urls.size})...")
+                    onLog("[Runtime] Downloading ${option.label} (Mirror ${idx + 1}/${urls.size})...")
                     onProgress(DownloadStageProgress("Downloading ${option.label}", 0.06f, "Mirror ${idx + 1}", 0, 1, 0L))
 
                     val req = Request.Builder()
@@ -223,7 +240,7 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
 
             tempArchive.delete()
             onProgress(DownloadStageProgress("Runtime Ready", 1.0f, "${option.label} Installed", 1, 1, 0L))
-            onLog("[Done] ${option.label} ARM64 installed & executable permissions set!")
+            onLog("[Done] ${option.label} installed & executable permissions set!")
             Result.success(Unit)
         } catch (e: Exception) {
             tempArchive.delete()
