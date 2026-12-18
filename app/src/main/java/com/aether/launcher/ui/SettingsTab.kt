@@ -40,9 +40,11 @@ internal fun SettingsTab(
     onOpacityChange: (Float) -> Unit,
     onRamChange: (Int) -> Unit,
     onRendererChange: (RendererBackend) -> Unit,
+    onAutoJavaChange: (Boolean) -> Unit,
     onRuntimeChange: (JavaRuntimeOption) -> Unit,
     onDownloadRuntime: (JavaRuntimeOption) -> Unit,
     onImportRuntime: (Uri, JavaRuntimeOption) -> Unit,
+    onJre25UrlChange: (String) -> Unit,
     onImportNativeSo: (Uri) -> Unit,
     onScaleChange: (Float) -> Unit,
     onJvmArgsChange: (String) -> Unit,
@@ -50,6 +52,10 @@ internal fun SettingsTab(
     onAddCustomButton: (String, String) -> Unit,
     onRemoveButton: (String) -> Unit,
     onResetControls: () -> Unit,
+    accountActions: AccountActions,
+    layoutActions: LayoutActions,
+    elevatedColor: Color,
+    onConsumeSectionRequest: () -> Unit,
     onCheckUpdate: () -> Unit,
     onOpenAnnouncement: () -> Unit
 ) {
@@ -57,6 +63,7 @@ internal fun SettingsTab(
     val sections = remember {
         listOf(
             SettingsSection("Appearance", Icons.Rounded.Palette),
+            SettingsSection("Accounts", Icons.Rounded.Person),
             SettingsSection("Java & Memory", Icons.Rounded.Terminal),
             SettingsSection("Graphics", Icons.Rounded.Memory),
             SettingsSection("Controls", Icons.Rounded.SportsEsports),
@@ -65,6 +72,13 @@ internal fun SettingsTab(
     }
     var section by rememberSaveable { mutableIntStateOf(0) }
     val scroll = remember(section) { ScrollState(0) }
+
+    LaunchedEffect(state.settingsSectionRequest) {
+        if (state.settingsSectionRequest in sections.indices) {
+            section = state.settingsSectionRequest
+            onConsumeSectionRequest()
+        }
+    }
 
     Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(
@@ -117,11 +131,15 @@ internal fun SettingsTab(
         ) {
             when (section) {
                 0 -> AppearanceSection(state, onThemeChange, onOpacityChange)
-                1 -> JavaSection(
-                    state, onRuntimeChange, onDownloadRuntime, onImportRuntime, onRamChange, onJvmArgsChange
+                1 -> AccountsSection(state, accountActions, elevatedColor)
+                2 -> JavaSection(
+                    state, onAutoJavaChange, onRuntimeChange, onDownloadRuntime, onImportRuntime,
+                    onJre25UrlChange, onRamChange, onJvmArgsChange
                 )
-                2 -> GraphicsSection(state, onRendererChange, onScaleChange, onImportNativeSo)
-                3 -> ControlsSection(state, onUpdateControls, onAddCustomButton, onRemoveButton, onResetControls)
+                3 -> GraphicsSection(state, onRendererChange, onScaleChange, onImportNativeSo)
+                4 -> ControlsSection(
+                    state, layoutActions, onUpdateControls, onAddCustomButton, onRemoveButton, onResetControls
+                )
                 else -> AboutSection(state, onCheckUpdate, onOpenAnnouncement)
             }
             Spacer(Modifier.height(12.dp))
@@ -203,14 +221,17 @@ private fun AppearanceSection(
 @Composable
 private fun JavaSection(
     state: LauncherUiState,
+    onAutoJavaChange: (Boolean) -> Unit,
     onRuntimeChange: (JavaRuntimeOption) -> Unit,
     onDownloadRuntime: (JavaRuntimeOption) -> Unit,
     onImportRuntime: (Uri, JavaRuntimeOption) -> Unit,
+    onJre25UrlChange: (String) -> Unit,
     onRamChange: (Int) -> Unit,
     onJvmArgsChange: (String) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     var pendingImport by remember { mutableStateOf(JavaRuntimeOption.JRE_21) }
+    var jre25Url by remember(state.jre25Url) { mutableStateOf(state.jre25Url) }
     val runtimePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -220,11 +241,30 @@ private fun JavaSection(
     GroupTitle("Java & Memory")
     SettingBlock(
         "Java runtime",
-        "Runtime ARM64 disimpan di penyimpanan internal. Pilih sesuai versi Minecraft."
+        "Auto memilih JRE dari versi Minecraft. Minecraft 26.x ke atas selalu memakai JRE 25, apa pun pilihannya."
     ) {
-        JavaRuntimeOption.entries.forEachIndexed { index, rt ->
-            if (index > 0) SettingDivider()
-            val selected = state.config.javaRuntime == rt
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onAutoJavaChange(true) }
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            RadioButton(selected = state.config.autoJava, onClick = { onAutoJavaChange(true) })
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Auto", color = scheme.onSurface, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    state.effectiveRuntimeNote.ifBlank { "Dipilih saat Play." },
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 10.sp
+                )
+            }
+            Text(state.effectiveRuntime.label, color = scheme.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+        JavaRuntimeOption.entries.forEach { rt ->
+            SettingDivider()
+            val selected = !state.config.autoJava && state.config.javaRuntime == rt
             val installed = state.installedRuntimes.contains(rt)
             Row(
                 modifier = Modifier
@@ -264,6 +304,24 @@ private fun JavaSection(
                     primary = false
                 )
             }
+        }
+    }
+    SettingDivider()
+    SettingBlock(
+        "URL download JRE 25 (opsional)",
+        "Dipakai kalau JRE 25 Android tidak ditemukan otomatis. Isi dengan link langsung ke arsip .tar.xz / .tar.gz / .zip build Android ARM64."
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = jre25Url,
+                onValueChange = { jre25Url = it },
+                placeholder = { Text("https://.../jre25-arm64.tar.xz", fontSize = 11.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                textStyle = LocalTextStyle.current.copy(fontSize = 11.sp, fontFamily = FontFamily.Monospace),
+                modifier = Modifier.weight(1f)
+            )
+            AppButton(text = "Simpan", onClick = { onJre25UrlChange(jre25Url) }, primary = false, height = 38.dp)
         }
     }
     SettingDivider()
@@ -368,6 +426,7 @@ private fun GraphicsSection(
 @Composable
 private fun ControlsSection(
     state: LauncherUiState,
+    layoutActions: LayoutActions,
     onUpdateControls: (ControlsSettings) -> Unit,
     onAddCustomButton: (String, String) -> Unit,
     onRemoveButton: (String) -> Unit,
@@ -415,6 +474,16 @@ private fun ControlsSection(
         }
     }
     SettingDivider()
+    SettingRow(
+        "Dynamic cursor",
+        "Cursor berubah mengikuti Minecraft: panah, tangan di atas tombol, I-beam di kolom teks (Minecraft 1.21.9+)."
+    ) {
+        Switch(
+            checked = controls.dynamicCursor,
+            onCheckedChange = { onUpdateControls(controls.copy(dynamicCursor = it)) }
+        )
+    }
+    SettingDivider()
     SliderRow(
         title = "Mouse sensitivity",
         description = null,
@@ -442,7 +511,9 @@ private fun ControlsSection(
         onChange = { onUpdateControls(controls.copy(buttonScale = it)) }
     )
     SettingDivider()
-    SettingBlock("Custom buttons", "Tambah tombol keyboard sendiri. Ketuk × pada chip untuk menghapus.") {
+    LayoutManager(state, layoutActions)
+    SettingDivider()
+    SettingBlock("Custom buttons", "Tombol tambahan untuk layout global. Ketuk × pada chip untuk menghapus.") {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),

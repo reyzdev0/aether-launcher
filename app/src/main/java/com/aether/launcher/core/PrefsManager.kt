@@ -33,6 +33,7 @@ class PrefsManager(context: Context) {
         val runtimeName = prefs.getString("java_runtime", JavaRuntimeOption.JRE_21.name)
         val runtime = JavaRuntimeOption.entries.find { it.name == runtimeName } ?: JavaRuntimeOption.JRE_21
 
+        val autoJava = prefs.getBoolean("auto_java", true)
         val resScale = prefs.getFloat("res_scale", 0.85f)
         val jvmArgs = prefs.getString(
             "jvm_args",
@@ -40,8 +41,11 @@ class PrefsManager(context: Context) {
         ) ?: "-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200"
 
         val profiles = loadProfiles()
+        val activeKey = prefs.getString("active_key", null)
         val activeUser = prefs.getString("active_username", null)
-        val currentProfile = profiles.find { it.username == activeUser } ?: profiles.first()
+        val currentProfile = profiles.find { it.key == activeKey }
+            ?: profiles.find { it.username == activeUser }
+            ?: profiles.first()
         val lastSeenVersionCode = prefs.getInt("last_seen_version_code", 0)
 
         return SavedPreferences(
@@ -52,6 +56,7 @@ class PrefsManager(context: Context) {
                 ramAllocationMb = ramMb,
                 renderer = renderer,
                 javaRuntime = runtime,
+                autoJava = autoJava,
                 resolutionScale = resScale,
                 jvmArgs = jvmArgs
             ),
@@ -76,6 +81,7 @@ class PrefsManager(context: Context) {
             .putInt("ram_mb", config.ramAllocationMb)
             .putString("renderer", config.renderer.name)
             .putString("java_runtime", config.javaRuntime.name)
+            .putBoolean("auto_java", config.autoJava)
             .putFloat("res_scale", config.resolutionScale)
             .putString("jvm_args", config.jvmArgs)
             .apply()
@@ -102,6 +108,7 @@ class PrefsManager(context: Context) {
             .putFloat("ctrl_mouse_sens", controls.mouseSensitivity)
             .putFloat("ctrl_btn_opacity", controls.buttonOpacity)
             .putFloat("ctrl_btn_scale", controls.buttonScale)
+            .putBoolean("ctrl_dynamic_cursor", controls.dynamicCursor)
             .putString("ctrl_buttons_json", arr.toString())
             .apply()
     }
@@ -115,6 +122,7 @@ class PrefsManager(context: Context) {
         val mouseSens = prefs.getFloat("ctrl_mouse_sens", 1.2f)
         val btnOpacity = prefs.getFloat("ctrl_btn_opacity", 0.72f)
         val btnScale = prefs.getFloat("ctrl_btn_scale", 1.0f)
+        val dynamicCursor = prefs.getBoolean("ctrl_dynamic_cursor", true)
 
         val rawJson = prefs.getString("ctrl_buttons_json", null)
         val buttons = if (!rawJson.isNullOrBlank()) {
@@ -151,6 +159,7 @@ class PrefsManager(context: Context) {
             mouseSensitivity = mouseSens,
             buttonOpacity = btnOpacity,
             buttonScale = btnScale,
+            dynamicCursor = dynamicCursor,
             buttons = buttons
         )
     }
@@ -163,12 +172,108 @@ class PrefsManager(context: Context) {
             obj.put("type", p.accountType.name)
             obj.put("uuid", p.uuid)
             obj.put("token", p.accessToken)
+            obj.put("refresh", p.refreshToken)
+            obj.put("client", p.clientToken)
+            obj.put("expires", p.expiresAtMs)
+            obj.put("skin", p.skinUrl ?: "")
+            obj.put("cape", p.capeUrl ?: "")
             arr.put(obj)
         }
         prefs.edit()
             .putString("profiles_json", arr.toString())
             .putString("active_username", current.username)
+            .putString("active_key", current.key)
             .apply()
+    }
+
+    // ---- Data launch yang dikirim lewat Intent supaya proses :game tidak membaca prefs basi ----
+
+    private fun profileToJson(p: PlayerProfile): JSONObject = JSONObject()
+        .put("name", p.username).put("type", p.accountType.name).put("uuid", p.uuid)
+        .put("token", p.accessToken).put("refresh", p.refreshToken).put("client", p.clientToken)
+        .put("expires", p.expiresAtMs).put("skin", p.skinUrl ?: "").put("cape", p.capeUrl ?: "")
+
+    private fun profileFromJson(o: JSONObject): PlayerProfile = PlayerProfile(
+        username = o.getString("name"),
+        accountType = try { AccountType.valueOf(o.getString("type")) } catch (_: Exception) { AccountType.OFFLINE },
+        uuid = o.optString("uuid", "00000000-0000-0000-0000-000000000000"),
+        accessToken = o.optString("token", "0"),
+        refreshToken = o.optString("refresh", ""),
+        clientToken = o.optString("client", ""),
+        expiresAtMs = o.optLong("expires", 0L),
+        skinUrl = o.optString("skin", "").ifBlank { null },
+        capeUrl = o.optString("cape", "").ifBlank { null }
+    )
+
+    fun encodeLaunch(config: LaunchConfig, profile: PlayerProfile): String = JSONObject()
+        .put("version", config.selectedVersion)
+        .put("ram", config.ramAllocationMb)
+        .put("renderer", config.renderer.name)
+        .put("runtime", config.javaRuntime.name)
+        .put("autoJava", config.autoJava)
+        .put("scale", config.resolutionScale.toDouble())
+        .put("jvm", config.jvmArgs)
+        .put("profile", profileToJson(profile))
+        .toString()
+
+    fun decodeLaunch(raw: String?): Pair<LaunchConfig, PlayerProfile>? {
+        if (raw.isNullOrBlank()) return null
+        return try {
+            val o = JSONObject(raw)
+            val base = LaunchConfig()
+            val config = base.copy(
+                selectedVersion = o.getString("version"),
+                ramAllocationMb = o.optInt("ram", base.ramAllocationMb),
+                renderer = try { RendererBackend.valueOf(o.getString("renderer")) } catch (_: Exception) { base.renderer },
+                javaRuntime = try { JavaRuntimeOption.valueOf(o.getString("runtime")) } catch (_: Exception) { base.javaRuntime },
+                autoJava = o.optBoolean("autoJava", true),
+                resolutionScale = o.optDouble("scale", base.resolutionScale.toDouble()).toFloat(),
+                jvmArgs = o.optString("jvm", base.jvmArgs)
+            )
+            Pair(config, profileFromJson(o.getJSONObject("profile")))
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // ---- Pengaturan bebas (string) untuk fitur modular: Client ID Microsoft, URL server share, dll ----
+
+    fun getSetting(key: String, default: String = ""): String = prefs.getString("s_$key", default) ?: default
+
+    fun putSetting(key: String, value: String) {
+        prefs.edit().putString("s_$key", value).apply()
+    }
+
+    // ---- Posisi floating button di dalam game ----
+
+    fun loadFloatButton(): Pair<Float, Float> =
+        Pair(prefs.getFloat("float_x", 0.93f), prefs.getFloat("float_y", 0.30f))
+
+    fun saveFloatButton(x: Float, y: Float) {
+        prefs.edit().putFloat("float_x", x).putFloat("float_y", y).apply()
+    }
+
+    // ---- Daftar server ----
+
+    fun loadServers(): List<ServerEntry> {
+        val raw = prefs.getString("servers_json", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                ServerEntry(o.getString("id"), o.getString("name"), o.getString("host"), o.optInt("port", 25565))
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveServers(list: List<ServerEntry>) {
+        val arr = JSONArray()
+        list.forEach { s ->
+            arr.put(JSONObject().put("id", s.id).put("name", s.name).put("host", s.host).put("port", s.port))
+        }
+        prefs.edit().putString("servers_json", arr.toString()).apply()
     }
 
     fun markUpdateSeen(versionCode: Int) {
@@ -190,7 +295,12 @@ class PrefsManager(context: Context) {
                             username = obj.getString("username"),
                             accountType = accType,
                             uuid = obj.optString("uuid", "00000000-0000-0000-0000-000000000000"),
-                            accessToken = obj.optString("token", "0")
+                            accessToken = obj.optString("token", "0"),
+                            refreshToken = obj.optString("refresh", ""),
+                            clientToken = obj.optString("client", ""),
+                            expiresAtMs = obj.optLong("expires", 0L),
+                            skinUrl = obj.optString("skin", "").ifBlank { null },
+                            capeUrl = obj.optString("cape", "").ifBlank { null }
                         )
                     )
                 }
@@ -198,9 +308,6 @@ class PrefsManager(context: Context) {
             } catch (_: Exception) {
             }
         }
-        return listOf(
-            PlayerProfile("AetherPlayer", AccountType.OFFLINE),
-            PlayerProfile("Steve_MC", AccountType.MICROSOFT)
-        )
+        return listOf(PlayerProfile("AetherPlayer", AccountType.OFFLINE))
     }
 }

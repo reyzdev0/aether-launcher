@@ -24,7 +24,7 @@ class ModrinthRepository {
         .readTimeout(40, TimeUnit.SECONDS)
         .build()
 
-    private val userAgent = "AetherLauncher/0.5.0 (Android Minecraft launcher)"
+    private val userAgent = "AetherLauncher/0.6.0 (Android Minecraft launcher)"
     private val apiBase = "https://api.modrinth.com/v2"
 
     private fun getString(url: String): String {

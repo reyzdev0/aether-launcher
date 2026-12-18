@@ -10,7 +10,33 @@ data class PlayerProfile(
     val username: String,
     val accountType: AccountType,
     val uuid: String = "00000000-0000-0000-0000-000000000000",
-    val accessToken: String = "0"
+    val accessToken: String = "0",
+    val refreshToken: String = "",
+    val clientToken: String = "",
+    val expiresAtMs: Long = 0L,
+    val skinUrl: String? = null,
+    val capeUrl: String? = null
+) {
+    /** Kunci unik akun (username bisa sama di tipe akun yang berbeda). */
+    val key: String get() = "${accountType.name}:${username.lowercase()}"
+}
+
+data class ServerEntry(
+    val id: String,
+    val name: String,
+    val host: String,
+    val port: Int = 25565
+)
+
+data class ServerStatus(
+    val online: Boolean,
+    val motd: String = "",
+    val playersOnline: Int = 0,
+    val playersMax: Int = 0,
+    val pingMs: Long = -1L,
+    val versionName: String = "",
+    val faviconBase64: String? = null,
+    val error: String? = null
 )
 
 data class MinecraftVersion(
@@ -94,11 +120,13 @@ enum class RendererBackend(
 enum class JavaRuntimeOption(
     val label: String,
     val folderName: String,
-    val description: String
+    val description: String,
+    val major: Int
 ) {
-    JRE_21("JRE 21", "jre21-arm64", "MC 1.20.5 - 1.21.10+"),
-    JRE_17("JRE 17", "jre17-arm64", "MC 1.18 - 1.20.4"),
-    JRE_8("JRE 8", "jre8-arm64", "MC 1.7.10 - 1.16.5")
+    JRE_25("JRE 25", "jre25-arm64", "MC 26.1 ke atas", 25),
+    JRE_21("JRE 21", "jre21-arm64", "MC 1.20.5 - 1.21.x", 21),
+    JRE_17("JRE 17", "jre17-arm64", "MC 1.17 - 1.20.4", 17),
+    JRE_8("JRE 8", "jre8-arm64", "MC 1.16.5 ke bawah", 8)
 }
 
 enum class LauncherThemePreset(
@@ -142,6 +170,7 @@ data class ControlsSettings(
     val mouseSensitivity: Float = 1.2f,
     val buttonOpacity: Float = 0.72f,
     val buttonScale: Float = 1.0f,
+    val dynamicCursor: Boolean = true,
     val buttons: List<VirtualControlButton> = defaultControlButtons()
 )
 
@@ -186,6 +215,7 @@ data class LaunchConfig(
     val ramAllocationMb: Int = 2048,
     val renderer: RendererBackend = RendererBackend.LTW,
     val javaRuntime: JavaRuntimeOption = JavaRuntimeOption.JRE_21,
+    val autoJava: Boolean = true,
     val resolutionScale: Float = 0.85f,
     val jvmArgs: String = "-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200"
 )

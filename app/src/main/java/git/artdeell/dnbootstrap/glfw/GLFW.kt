@@ -59,12 +59,17 @@ object GLFW {
 
     @JvmStatic
     fun loadCursor(buffer: ByteBuffer?, width: Int, height: Int, xhot: Int, yhot: Int): GLFWCursor {
-        return GLFWCursor(width, height, xhot, yhot)
+        return GLFWCursor(width, height, xhot, yhot, CursorContext.classify(width, height, xhot, yhot))
     }
 
     @JvmStatic
     fun useCursor(cursor: GLFWCursor?) {
-        // No-op on touch screen
+        // Layar sentuh tidak punya cursor sistem; bentuknya dipakai untuk menggambar cursor virtual.
+        if (cursor == null) {
+            CursorContext.update(CursorShape.ARROW, "default")
+        } else {
+            CursorContext.update(cursor.shape, "${cursor.width}x${cursor.height} hot=${cursor.xhot},${cursor.yhot}")
+        }
     }
 
     @JvmStatic

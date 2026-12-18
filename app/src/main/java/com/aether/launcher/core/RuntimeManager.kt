@@ -32,6 +32,7 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
 
     private fun resolveDynamicUrlsFromGitHub(option: JavaRuntimeOption): List<String> {
         val majorTags = when (option) {
+            JavaRuntimeOption.JRE_25 -> listOf("jre25", "jre-25", "jdk25", "java25", "openjdk25")
             JavaRuntimeOption.JRE_21 -> listOf("jre21", "jre-21", "jdk21", "21")
             JavaRuntimeOption.JRE_17 -> listOf("jre17", "jre-17", "jdk17", "17")
             JavaRuntimeOption.JRE_8 -> listOf("jre8", "jre-8", "jdk8", "8")
@@ -75,7 +76,7 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
                                     tag.contains(t) || name.contains(t) || assetName.contains(t)
                                 }
                                 val matchesArch = archTokens.any { assetName.contains(it) } ||
-                                    (is64BitDevice() && (assetName == "jre-21.zip" || assetName == "jre-17.zip" || assetName == "jre-8.zip" || assetName == "jre.zip"))
+                                    (is64BitDevice() && (assetName == "jre-25.zip" || assetName == "jre-21.zip" || assetName == "jre-17.zip" || assetName == "jre-8.zip" || assetName == "jre.zip"))
 
                                 if (matchesVersion && matchesArch) {
                                     found.add(dlUrl)
@@ -91,8 +92,11 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
     }
 
     private fun getFallbackUrls(option: JavaRuntimeOption): List<String> {
+        // URL kustom untuk JRE 25 (opsional), diisi user di Settings > Java & Memory.
+        val customUrl = PrefsManager(context).getSetting("jre25_url").trim()
         return if (is64BitDevice()) {
             when (option) {
+                JavaRuntimeOption.JRE_25 -> if (customUrl.startsWith("http")) listOf(customUrl) else emptyList()
                 JavaRuntimeOption.JRE_21 -> listOf(
                     "https://github.com/QuestCraftPlusPlus/android-openjdk-build-multiarch/releases/download/jre21-20250404/JRE-21.zip",
                     "https://nightly.link/PojavLauncherTeam/android-openjdk-build-multiarch/actions/runs/8216398145/jre21-aarch64.zip",
@@ -107,6 +111,7 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
             }
         } else {
             when (option) {
+                JavaRuntimeOption.JRE_25 -> emptyList()
                 JavaRuntimeOption.JRE_21 -> listOf(
                     "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre17-ec28559/jre17-arm-20210825-release.tar.xz"
                 )
@@ -195,7 +200,12 @@ class RuntimeManager(private val context: Context, private val paths: AetherPath
             }
 
             if (!downloaded) {
-                return@withContext Result.failure(lastError ?: Exception("All runtime download mirrors failed"))
+                val hint = if (option == JavaRuntimeOption.JRE_25) {
+                    "Belum ketemu build ${option.label} Android otomatis. Pakai tombol Import (arsip .tar.xz/.zip) atau isi URL kustom di Settings > Java & Memory."
+                } else {
+                    "All runtime download mirrors failed"
+                }
+                return@withContext Result.failure(lastError ?: Exception(hint))
             }
 
             onLog("[Runtime] Extracting ${option.label} ($resolvedFilename) to internal executable storage...")

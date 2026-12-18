@@ -215,38 +215,31 @@ private object RemoteImageStore {
     val client: OkHttpClient = OkHttpClient()
 }
 
+internal suspend fun loadRemoteBitmap(url: String): ImageBitmap? {
+    RemoteImageStore.cache.get(url)?.let { return it }
+    val loaded: ImageBitmap? = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder().url(url).header("User-Agent", "AetherLauncher/0.6.0").build()
+            RemoteImageStore.client.newCall(req).execute().use { resp ->
+                val stream = resp.body?.byteStream()
+                if (!resp.isSuccessful || stream == null) null
+                else BitmapFactory.decodeStream(stream)?.asImageBitmap()
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+    if (loaded != null) RemoteImageStore.cache.put(url, loaded)
+    return loaded
+}
+
 @Composable
 internal fun RemoteIcon(url: String?, size: Dp, modifier: Modifier = Modifier) {
     val bitmap by produceState<ImageBitmap?>(
         initialValue = if (url != null) RemoteImageStore.cache.get(url) else null,
         key1 = url
     ) {
-        if (url == null) {
-            value = null
-            return@produceState
-        }
-        val cached = RemoteImageStore.cache.get(url)
-        if (cached != null) {
-            value = cached
-            return@produceState
-        }
-        val loaded: ImageBitmap? = withContext(Dispatchers.IO) {
-            try {
-                val req = Request.Builder().url(url).header("User-Agent", "AetherLauncher/0.5.0").build()
-                RemoteImageStore.client.newCall(req).execute().use { resp ->
-                    val stream = resp.body?.byteStream()
-                    if (!resp.isSuccessful || stream == null) {
-                        null
-                    } else {
-                        BitmapFactory.decodeStream(stream)?.asImageBitmap()
-                    }
-                }
-            } catch (_: Throwable) {
-                null
-            }
-        }
-        if (loaded != null) RemoteImageStore.cache.put(url, loaded)
-        value = loaded
+        value = if (url == null) null else loadRemoteBitmap(url)
     }
 
     val shape = RoundedCornerShape(10.dp)

@@ -48,6 +48,7 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 viewModel.loadLastGameBootLog()
+                viewModel.refreshPlaytime()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -101,7 +102,8 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
                     onOpenVersions = { viewModel.selectTab(1) },
                     onOpenMods = { viewModel.selectTab(2) },
                     onOpenSettings = { viewModel.selectTab(3) },
-                    onOpenAnnouncement = viewModel::openUpdateDialog
+                    onOpenAnnouncement = viewModel::openUpdateDialog,
+                    onPlaytimeScopeChange = viewModel::setPlaytimeScope
                 )
                 1 -> InstancesTab(
                     state = state,
@@ -133,7 +135,17 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
                         viewModel.refreshModsList()
                         viewModel.refreshInstalledVersions()
                     },
-                    onOpenInstances = { viewModel.selectTab(1) }
+                    onOpenInstances = { viewModel.selectTab(1) },
+                    modpackActions = ModpackActions(
+                        exportFile = viewModel::exportModpackToUri,
+                        createCode = viewModel::createShareCode,
+                        importFile = viewModel::inspectPackFromUri,
+                        importCode = viewModel::inspectPackFromCode,
+                        confirmImport = viewModel::confirmImportPack,
+                        cancelImport = viewModel::cancelPendingPack,
+                        setShareUrl = viewModel::setShareUrl,
+                        dismissMessage = viewModel::dismissModpackMessage
+                    )
                 )
                 3 -> SettingsTab(
                     state = state,
@@ -141,9 +153,11 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
                     onOpacityChange = viewModel::setGlassOpacity,
                     onRamChange = viewModel::updateRam,
                     onRendererChange = viewModel::updateRenderer,
+                    onAutoJavaChange = viewModel::setAutoJava,
                     onRuntimeChange = viewModel::updateJavaRuntime,
                     onDownloadRuntime = viewModel::downloadRuntime,
                     onImportRuntime = viewModel::importRuntimeArchive,
+                    onJre25UrlChange = viewModel::setJre25Url,
                     onImportNativeSo = viewModel::importNativeSoBundle,
                     onScaleChange = viewModel::updateResolutionScale,
                     onJvmArgsChange = viewModel::updateJvmArgs,
@@ -151,8 +165,37 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
                     onAddCustomButton = viewModel::addCustomControlButton,
                     onRemoveButton = viewModel::removeControlButton,
                     onResetControls = viewModel::resetControlsDefault,
+                    accountActions = AccountActions(
+                        addOffline = viewModel::addOfflineAccount,
+                        elyLogin = viewModel::loginElyBy,
+                        startMicrosoft = viewModel::startMicrosoftLogin,
+                        cancelMicrosoft = viewModel::cancelMicrosoftLogin,
+                        switchTo = viewModel::switchProfile,
+                        remove = viewModel::removeAccount,
+                        setClientId = viewModel::setMsClientId,
+                        dismissMessage = viewModel::dismissAuthMessage
+                    ),
+                    layoutActions = LayoutActions(
+                        applyPreset = viewModel::applyLayoutPreset,
+                        applyLibrary = viewModel::applyLibraryLayout,
+                        resetInstance = viewModel::resetInstanceLayout,
+                        saveToLibrary = viewModel::saveLayoutToLibrary,
+                        deleteLibrary = viewModel::deleteLibraryLayout,
+                        importFile = viewModel::importLayoutFromUri,
+                        exportFile = viewModel::exportLayoutToUri,
+                        dismissMessage = viewModel::dismissLayoutMessage
+                    ),
+                    elevatedColor = surfaceElevated,
+                    onConsumeSectionRequest = viewModel::consumeSettingsSection,
                     onCheckUpdate = { viewModel.checkAppUpdate(true) },
                     onOpenAnnouncement = viewModel::openUpdateDialog
+                )
+                4 -> ServersTab(
+                    state = state,
+                    elevatedColor = surfaceElevated,
+                    onAdd = viewModel::addServer,
+                    onRemove = viewModel::removeServer,
+                    onRefresh = { viewModel.refreshServers() }
                 )
             }
         }
@@ -167,9 +210,9 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
                 viewModel.switchProfile(it)
                 showAccountDialog = false
             },
-            onAddOffline = {
-                viewModel.addOfflineAccount(it)
+            onManage = {
                 showAccountDialog = false
+                viewModel.openSettingsSection(1)
             }
         )
     }
@@ -209,7 +252,12 @@ private fun CompactSidebar(
             .padding(10.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             // Minimal brand header
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -243,6 +291,7 @@ private fun CompactSidebar(
             CompactNavItem("Home", Icons.Rounded.Home, activeTab == 0) { onTabSelected(0) }
             CompactNavItem("Instances", Icons.Rounded.Layers, activeTab == 1) { onTabSelected(1) }
             CompactNavItem("Mods", Icons.Rounded.Extension, activeTab == 2) { onTabSelected(2) }
+            CompactNavItem("Servers", Icons.Rounded.Public, activeTab == 4) { onTabSelected(4) }
             CompactNavItem("Settings", Icons.Rounded.Settings, activeTab == 3) { onTabSelected(3) }
         }
 
@@ -257,15 +306,7 @@ private fun CompactSidebar(
                 .padding(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(primary.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.Person, contentDescription = null, tint = primary, modifier = Modifier.size(15.dp))
-            }
+            SkinHead(profile = profile, size = 28.dp)
             Spacer(Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -324,22 +365,14 @@ private fun CompactHomeTab(
     onOpenVersions: () -> Unit,
     onOpenMods: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenAnnouncement: () -> Unit
+    onOpenAnnouncement: () -> Unit,
+    onPlaytimeScopeChange: (Boolean) -> Unit
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val isInstalled = state.installedVersionIds.contains(state.config.selectedVersion)
     val isPartial = state.partialVersionIds.contains(state.config.selectedVersion)
-    val isRuntimeReady = state.installedRuntimes.contains(state.config.javaRuntime)
+    val isRuntimeReady = state.installedRuntimes.contains(state.effectiveRuntime)
     val activeModsCount = state.installedMods.count { it.enabled }
-    val logListState = rememberLazyListState()
-    var showConsole by remember { mutableStateOf(false) }
-
-    LaunchedEffect(state.consoleLogs.size, showConsole) {
-        if (showConsole && state.consoleLogs.isNotEmpty()) {
-            logListState.scrollToItem(state.consoleLogs.size - 1)
-        }
-    }
-
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // 1. Minimal Top Bar (Greeting + Update Badge)
         Row(
@@ -427,7 +460,7 @@ private fun CompactHomeTab(
                 ) {
                     when {
                         isInstalled && isRuntimeReady -> StatusPill("Ready", primary)
-                        isInstalled && !isRuntimeReady -> StatusPill("Needs ${state.config.javaRuntime.label}", Color(0xFFF59E0B))
+                        isInstalled && !isRuntimeReady -> StatusPill("Needs ${state.effectiveRuntime.label}", Color(0xFFF59E0B))
                         isPartial -> StatusPill("Sync Base", Color(0xFF38BDF8))
                         else -> StatusPill("Not Installed", Color(0xFFF59E0B))
                     }
@@ -507,7 +540,7 @@ private fun CompactHomeTab(
             )
             MinimalQuickCard(
                 title = "Runtime & Graphics",
-                subtitle = "${state.config.javaRuntime.label} • ${state.config.renderer.shortName}",
+                subtitle = "${state.effectiveRuntime.label} • ${state.config.renderer.shortName}",
                 icon = Icons.Rounded.Tune,
                 elevatedColor = elevatedColor,
                 borderColor = borderColor,
@@ -516,74 +549,34 @@ private fun CompactHomeTab(
             )
         }
 
-        // 4. Collapsible Console & Progress Footer (clean by default, expands when needed)
-        Column(
+        // 4. Dua kolom: kiri bar chart playtime, kanan log output
+        Row(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF121417))
-                .border(1.dp, borderColor, RoundedCornerShape(12.dp))
-                .padding(10.dp)
+                .fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
+            PlaytimeChartCard(
+                weekMs = state.playtimeWeekMs,
+                todayIndex = state.playtimeTodayIndex,
+                allInstances = state.playtimeAllInstances,
+                onScopeChange = onPlaytimeScopeChange,
+                elevatedColor = elevatedColor,
+                borderColor = borderColor,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { showConsole = !showConsole },
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Rounded.Terminal, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(14.dp))
-                    Text(
-                        if (showConsole) "Console Output" else state.statusText,
-                        color = if (showConsole) TextPrimary else TextSecondary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Text(
-                    if (showConsole) "Hide" else "Show Logs (${state.consoleLogs.size})",
-                    color = primary,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-
-            if (state.isBusy) {
-                Spacer(Modifier.height(6.dp))
-                LinearProgressIndicator(
-                    progress = { state.progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(CircleShape),
-                    color = primary,
-                    trackColor = Color.White.copy(alpha = 0.08f)
-                )
-            }
-
-            if (showConsole) {
-                Spacer(Modifier.height(6.dp))
-                LazyColumn(state = logListState, modifier = Modifier.fillMaxSize()) {
-                    items(state.consoleLogs) { log ->
-                        Text(
-                            text = log,
-                            color = when {
-                                log.contains("[Error]") || log.contains("ERROR") || log.contains("CRASH") -> Color(0xFFF87171)
-                                log.contains("[Done]") -> primary
-                                log.contains("[Runtime]") || log.contains("[Fabric]") || log.contains("[Mods]") || log.contains("[Bridge]") -> Color(0xFF38BDF8)
-                                else -> Color(0xFFCBD5E1)
-                            },
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            lineHeight = 14.sp
-                        )
-                    }
-                }
-            }
+                    .weight(1f)
+                    .fillMaxHeight()
+            )
+            LogOutputCard(
+                logs = state.consoleLogs,
+                statusText = state.statusText,
+                isBusy = state.isBusy,
+                progress = state.progress,
+                borderColor = borderColor,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+            )
         }
     }
 }
@@ -797,16 +790,17 @@ private fun AccountDialog(
     elevatedColor: Color,
     onDismiss: () -> Unit,
     onSelectProfile: (PlayerProfile) -> Unit,
-    onAddOffline: (String) -> Unit
+    onManage: () -> Unit
 ) {
-    var newUsername by remember { mutableStateOf("") }
-
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text("Profiles", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp) },
+        title = { Text("Accounts", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 state.profiles.forEach { profile ->
                     Row(
                         modifier = Modifier
@@ -815,37 +809,26 @@ private fun AccountDialog(
                             .background(elevatedColor)
                             .clickable { onSelectProfile(profile) }
                             .padding(8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column {
+                        SkinHead(profile = profile, size = 30.dp)
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(profile.username, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             Text(profile.accountType.label, color = TextSecondary, fontSize = 10.sp)
                         }
-                        if (profile == state.currentProfile) {
-                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp))
+                        if (profile.key == state.currentProfile.key) {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
-
-                OutlinedTextField(
-                    value = newUsername,
-                    onValueChange = { newUsername = it },
-                    label = { Text("New Offline Username", fontSize = 11.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
         },
         confirmButton = {
-            Button(onClick = { onAddOffline(newUsername) }, modifier = Modifier.height(32.dp)) {
-                Text("Add", fontSize = 11.sp)
-            }
+            AppButton(text = "Manage accounts", onClick = onManage)
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.height(32.dp)) {
-                Text("Close", fontSize = 11.sp)
-            }
+            AppButton(text = "Close", onClick = onDismiss, primary = false)
         }
     )
 }

@@ -53,7 +53,8 @@ internal fun ModsTab(
     onToggleMod: (ModItem) -> Unit,
     onDeleteMod: (ModItem) -> Unit,
     onRefreshMods: () -> Unit,
-    onOpenInstances: () -> Unit
+    onOpenInstances: () -> Unit,
+    modpackActions: ModpackActions
 ) {
     var page by rememberSaveable { mutableIntStateOf(0) }
     val scheme = MaterialTheme.colorScheme
@@ -66,7 +67,7 @@ internal fun ModsTab(
         ) {
             Text("Mods", color = scheme.onSurface, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             SegmentedControl(
-                options = listOf("Browse", "Installed (${state.installedMods.size})"),
+                options = listOf("Browse", "Installed (${state.installedMods.size})", "Modpack"),
                 selectedIndex = page,
                 onSelect = { page = it }
             )
@@ -125,7 +126,9 @@ internal fun ModsTab(
             }
         }
 
-        if (page == 0) {
+        if (page == 2) {
+            ModpackPage(state = state, actions = modpackActions, elevatedColor = elevatedColor)
+        } else if (page == 0) {
             BrowsePage(
                 state = state,
                 elevatedColor = elevatedColor,

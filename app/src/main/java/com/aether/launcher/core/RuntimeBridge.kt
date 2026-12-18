@@ -1,7 +1,10 @@
 package com.aether.launcher.core
 
+import com.aether.launcher.model.AccountType
+import com.aether.launcher.model.JavaRuntimeOption
 import com.aether.launcher.model.LaunchConfig
 import com.aether.launcher.model.PlayerProfile
+import java.util.UUID
 import org.json.JSONObject
 import java.io.File
 
@@ -15,15 +18,26 @@ object RuntimeBridge {
         val mainClass: String,
         val effectiveJarVersion: String,
         val isRuntimeReady: Boolean,
-        val missingHint: String?
+        val missingHint: String?,
+        val runtime: JavaRuntimeOption = JavaRuntimeOption.JRE_21,
+        val notes: List<String> = emptyList()
     )
+
+    /** UUID offline standar Minecraft (sama dengan yang dihitung server mode offline). */
+    fun offlineUuid(username: String): String =
+        UUID.nameUUIDFromBytes("OfflinePlayer:$username".toByteArray(Charsets.UTF_8)).toString()
+
+    fun authlibInjectorJar(paths: AetherPaths): File = File(File(paths.rootDir, "authlib"), "authlib-injector.jar")
 
     fun buildEnvironment(
         paths: AetherPaths,
         config: LaunchConfig,
         profile: PlayerProfile
     ): EnvironmentSpec {
-        val runtimeFolder = paths.getRuntimeDir(config.javaRuntime)
+        val resolution = RuntimeResolver.resolve(paths, config)
+        val runtime = resolution.option
+        val notes = mutableListOf(resolution.note)
+        val runtimeFolder = paths.getRuntimeDir(runtime)
         val libJli = File(runtimeFolder, "lib/jli/libjli.so").takeIf { it.exists() }
             ?: File(runtimeFolder, "lib/libjli.so")
         val javaBin = File(runtimeFolder, "bin/java")
@@ -133,6 +147,26 @@ object RuntimeBridge {
             "-Duser.home=${paths.rootDir.absolutePath}",
             "-Duser.dir=${paths.minecraftDir.absolutePath}"
         )
+        // Ely.by: skin & cape di dalam game butuh authlib-injector sebagai java agent.
+        if (profile.accountType == AccountType.ELY_BY) {
+            val injector = authlibInjectorJar(paths)
+            val instrumentLib = File(runtimeFolder, "lib/libinstrument.so")
+            when {
+                !injector.exists() -> notes.add("authlib-injector belum diunduh, skin Ely.by tidak tampil di game.")
+                !instrumentLib.exists() -> notes.add("JRE ini tidak punya libinstrument.so, java agent Ely.by dilewati (skin tidak tampil di game).")
+                else -> jvmArgsList.add("-javaagent:${injector.absolutePath}=ely.by")
+            }
+        }
+
+        val uuid = if (profile.accountType == AccountType.OFFLINE &&
+            profile.uuid == "00000000-0000-0000-0000-000000000000"
+        ) offlineUuid(profile.username) else profile.uuid
+        val userType = when (profile.accountType) {
+            AccountType.MICROSOFT -> "msa"
+            AccountType.ELY_BY -> "mojang"
+            AccountType.OFFLINE -> "legacy"
+        }
+
         jvmArgsList.addAll(config.jvmArgs.split(" ").filter { it.isNotBlank() })
         jvmArgsList.addAll(
             listOf(
@@ -143,8 +177,9 @@ object RuntimeBridge {
                 "--gameDir", paths.minecraftDir.absolutePath,
                 "--assetsDir", paths.assetsDir.absolutePath,
                 "--assetIndex", assetIndexId,
-                "--uuid", profile.uuid,
-                "--accessToken", profile.accessToken
+                "--uuid", uuid,
+                "--accessToken", profile.accessToken,
+                "--userType", userType
             )
         )
 
@@ -152,7 +187,7 @@ object RuntimeBridge {
         val ready = runtimeInstalled && clientJar.exists()
         val hint = when {
             !clientJar.exists() -> "Base JAR ($effectiveJarVersion.jar) belum ada. Instal versi vanilla $effectiveJarVersion dulu."
-            !runtimeInstalled -> "Runtime ${config.javaRuntime.label} belum terpasang! Klik GET ${config.javaRuntime.label} untuk mengunduh."
+            !runtimeInstalled -> "Runtime ${runtime.label} belum terpasang! Klik GET ${runtime.label} untuk mengunduh."
             else -> null
         }
 
@@ -164,7 +199,9 @@ object RuntimeBridge {
             mainClass = mainClass,
             effectiveJarVersion = effectiveJarVersion,
             isRuntimeReady = ready,
-            missingHint = hint
+            missingHint = hint,
+            runtime = runtime,
+            notes = notes
         )
     }
 

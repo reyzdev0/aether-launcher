@@ -46,6 +46,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.aether.launcher.core.AetherPaths
+import com.aether.launcher.core.ControlLayouts
+import com.aether.launcher.core.PlaytimeTracker
+import git.artdeell.dnbootstrap.glfw.CursorContext
+import git.artdeell.dnbootstrap.glfw.CursorShape
+import git.artdeell.dnbootstrap.glfw.GLFW
 import com.aether.launcher.core.NativeRendererManager
 import com.aether.launcher.jni.AetherNativeBridge
 import com.aether.launcher.core.PrefsManager
@@ -55,6 +60,7 @@ import com.aether.launcher.ui.theme.AetherLauncherTheme
 import com.aether.launcher.ui.theme.TextPrimary
 import com.aether.launcher.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -65,6 +71,7 @@ import kotlin.math.roundToInt
 
 class GameActivity : ComponentActivity() {
     private var gameProcess: Process? = null
+    private var playtime: PlaytimeTracker? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,14 +81,27 @@ class GameActivity : ComponentActivity() {
         val prefs = PrefsManager(applicationContext)
         val saved = prefs.loadAll()
 
+        // Launcher mengirim config + akun lewat Intent supaya proses :game tidak membaca prefs yang basi.
+        val launch = prefs.decodeLaunch(intent.getStringExtra("launch_json"))
+        val config = launch?.first ?: saved.config
+        val activeProfile = launch?.second ?: saved.currentProfile
+        val layoutStore = ControlLayouts.Store(paths)
+        val instanceLayout = layoutStore.loadForInstance(config.selectedVersion)
+        val tracker = PlaytimeTracker(paths)
+        playtime = tracker
+
         setContent {
             AetherLauncherTheme(preset = saved.themePreset) {
                 GameRuntimeScreen(
                     paths = paths,
                     prefs = prefs,
-                    initialConfig = saved.config,
-                    initialControls = saved.controls,
-                    profile = saved.currentProfile,
+                    initialConfig = config,
+                    initialControls = saved.controls.copy(buttons = instanceLayout?.buttons ?: saved.controls.buttons),
+                    globalButtons = saved.controls.buttons,
+                    layoutStore = layoutStore,
+                    initialLayoutName = instanceLayout?.name,
+                    playtime = tracker,
+                    profile = activeProfile,
                     onProcessStarted = { proc -> gameProcess = proc },
                     onExitGame = {
                         try {
@@ -95,11 +115,22 @@ class GameActivity : ComponentActivity() {
         }
     }
 
+    override fun onPause() {
+        playtime?.setPaused(true)
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        playtime?.setPaused(false)
+    }
+
     override fun onDestroy() {
         try {
             gameProcess?.destroyForcibly()
         } catch (_: Exception) {
         }
+        playtime?.endSession()
         super.onDestroy()
     }
 }
@@ -110,6 +141,10 @@ private fun GameRuntimeScreen(
     prefs: PrefsManager,
     initialConfig: LaunchConfig,
     initialControls: ControlsSettings,
+    globalButtons: List<VirtualControlButton>,
+    layoutStore: ControlLayouts.Store,
+    initialLayoutName: String?,
+    playtime: PlaytimeTracker,
     profile: PlayerProfile,
     onProcessStarted: (Process) -> Unit,
     onExitGame: () -> Unit
@@ -128,6 +163,14 @@ private fun GameRuntimeScreen(
     var showQuickSettings by remember { mutableStateOf(false) }
     var showConsoleOverlay by remember { mutableStateOf(true) }
     var editLayoutMode by remember { mutableStateOf(false) }
+    var layoutName by remember { mutableStateOf(initialLayoutName) }
+    var libraryNames by remember { mutableStateOf(layoutStore.listLibrary().map { it.name }) }
+    val instanceId = initialConfig.selectedVersion
+    var surfaceViewRef by remember { mutableStateOf<SurfaceView?>(null) }
+    var surfaceScale by remember {
+        mutableStateOf(prefs.getSetting("surface_scale", "1.0").toFloatOrNull()?.coerceIn(0.4f, 1f) ?: 1f)
+    }
+    val floatPos = remember { prefs.loadFloatButton() }
     val toggledKeys = remember { mutableStateMapOf<String, Boolean>() }
     val pressedKeys = remember { mutableStateMapOf<String, Boolean>() }
     val gameLogs = remember { mutableStateListOf<String>() }
@@ -145,6 +188,42 @@ private fun GameRuntimeScreen(
         try {
             bootLogFile.appendText(msg + "\n")
         } catch (_: Exception) {
+        }
+    }
+
+    /** Simpan kontrol. Layout tombol disimpan per instance, bukan ke layout global. */
+    fun persistControls(updated: ControlsSettings, buttonsChanged: Boolean) {
+        prefs.saveControls(updated.copy(buttons = globalButtons))
+        if (buttonsChanged) {
+            layoutStore.saveForInstance(instanceId, ControlLayouts.Layout(layoutName ?: "Custom", updated.buttons))
+            if (layoutName == null) layoutName = "Custom"
+        }
+    }
+
+    fun applyLayout(layout: ControlLayouts.Layout) {
+        layoutName = layout.name
+        controls = controls.copy(buttons = layout.buttons)
+        layoutStore.saveForInstance(instanceId, layout)
+        pushLog("[Controls] Layout ${layout.name} dipakai untuk $instanceId")
+    }
+
+    fun applySurfaceScale(scale: Float) {
+        val view = surfaceViewRef ?: return
+        val dm = view.resources.displayMetrics
+        if (scale >= 0.99f) {
+            view.holder.setSizeFromLayout()
+        } else {
+            view.holder.setFixedSize(
+                (dm.widthPixels * scale).toInt().coerceAtLeast(320),
+                (dm.heightPixels * scale).toInt().coerceAtLeast(180)
+            )
+        }
+    }
+
+    // Koordinat cursor dikirim dalam koordinat window game (sudah dikalikan skala resolusi).
+    fun sendCursor(pos: Offset) {
+        if (AetherNativeBridge.isNativeLoaded) {
+            AetherNativeBridge.nativeSendCursorPos((pos.x * surfaceScale).toDouble(), (pos.y * surfaceScale).toDouble())
         }
     }
 
@@ -183,6 +262,28 @@ private fun GameRuntimeScreen(
         }
     }
 
+    // Checkpoint playtime berkala supaya data aman kalau proses game dimatikan paksa.
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            playtime.checkpoint()
+        }
+    }
+
+    // Konteks cursor dari Minecraft (lewat shim GLFW) + mode input teks.
+    LaunchedEffect(Unit) {
+        CursorContext.logger = { msg -> scope.launch(Dispatchers.Main) { pushLog(msg) } }
+    }
+    LaunchedEffect(showFullKeyboard) {
+        CursorContext.textInputHint = showFullKeyboard
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            CursorContext.logger = null
+            CursorContext.textInputHint = false
+        }
+    }
+
     // Boot In-Process JNI JVM + OpenGL Renderer + GLFW Bridge once SurfaceView is ready
     LaunchedEffect(surfaceReady) {
         if (!surfaceReady) return@LaunchedEffect
@@ -200,12 +301,13 @@ private fun GameRuntimeScreen(
                 }
 
                 val spec = RuntimeBridge.buildEnvironment(paths, initialConfig, profile)
-                val runtimeDir = paths.getRuntimeDir(initialConfig.javaRuntime)
+                val runtimeDir = paths.getRuntimeDir(spec.runtime)
                 val libJli = File(runtimeDir, "lib/jli/libjli.so").takeIf { it.exists() }
                     ?: File(runtimeDir, "lib/libjli.so")
                 val javaBin = File(runtimeDir, "bin/java")
 
                 pushLog("=== AETHER IN-GAME JNI RUNTIME (${initialConfig.selectedVersion}) ===")
+                spec.notes.forEach { pushLog("[Runtime] $it") }
                 pushLog("[Renderer] ${initialConfig.renderer.fullName} (${initialConfig.renderer.soName})")
                 pushLog("[NativeJNI] Bridge Loaded: ${AetherNativeBridge.isNativeLoaded}")
 
@@ -246,8 +348,8 @@ private fun GameRuntimeScreen(
                 // Guard against legacy Desktop Linux glibc JRE (libdl.so.2)
                 val jliHeaderScan = String(libJli.readBytes(), Charsets.ISO_8859_1)
                 if (jliHeaderScan.contains("libdl.so.2") || jliHeaderScan.contains("libc.so.6")) {
-                    pushLog("[Error] Installed ${initialConfig.javaRuntime.label} is Desktop Linux glibc (needs libdl.so.2), incompatible with Android!")
-                    pushLog("[Fix] Go to Settings & JRE -> tap 'Reinstall' on ${initialConfig.javaRuntime.label} to download the Android OpenJDK build.")
+                    pushLog("[Error] Installed ${spec.runtime.label} is Desktop Linux glibc (needs libdl.so.2), incompatible with Android!")
+                    pushLog("[Fix] Go to Settings & JRE -> tap 'Reinstall' on ${spec.runtime.label} to download the Android OpenJDK build.")
                     return@withContext
                 }
 
@@ -259,7 +361,9 @@ private fun GameRuntimeScreen(
                 AetherNativeBridge.nativeSetEnv("user.dir", paths.minecraftDir.absolutePath)
                 pushLog("[JVM-JNI] Starting Minecraft via in-process JLI_Launch (${libJli.name})...")
                 val jliArgs = (listOf(javaBin.absolutePath) + spec.jvmCommand).toTypedArray()
+                playtime.startSession(instanceId)
                 val exitCode = AetherNativeBridge.nativeLaunchJli(libJli.absolutePath, jliArgs)
+                playtime.endSession()
                 pushLog("[JVM-JNI] JLI_Launch returned exitCode=$exitCode")
                 if (exitCode != 0) {
                     val crashDir = File(paths.minecraftDir, "crash-reports")
@@ -301,6 +405,8 @@ private fun GameRuntimeScreen(
                         FrameLayout.LayoutParams.MATCH_PARENT
                     )
                     setBackgroundColor(Color.TRANSPARENT)
+                    surfaceViewRef = this
+                    post { applySurfaceScale(surfaceScale) }
                     holder.addCallback(object : SurfaceHolder.Callback {
                         override fun surfaceCreated(holder: SurfaceHolder) {
                             if (AetherNativeBridge.isNativeLoaded) {
@@ -342,9 +448,7 @@ private fun GameRuntimeScreen(
                                 y = (cursorPos.y + dy).coerceIn(0f, screenSize.height.toFloat())
                             )
                             cursorPos = nextPos
-                            if (AetherNativeBridge.isNativeLoaded) {
-                                AetherNativeBridge.nativeSendCursorPos(nextPos.x.toDouble(), nextPos.y.toDouble())
-                            }
+                            sendCursor(nextPos)
                         }
                     }
                     .pointerInput(Unit) {
@@ -352,6 +456,7 @@ private fun GameRuntimeScreen(
                             onTap = { tapOffset ->
                                 if (mouseActive) {
                                     cursorPos = tapOffset
+                                    sendCursor(tapOffset)
                                 }
                                 dispatchKeyInput("MOUSE_LEFT", true)
                                 dispatchKeyInput("MOUSE_LEFT", false)
@@ -455,7 +560,9 @@ private fun GameRuntimeScreen(
                         .then(
                             if (editLayoutMode) {
                                 Modifier.pointerInput(btn.id) {
-                                    detectDragGestures { change, dragAmount ->
+                                    detectDragGestures(
+                                        onDragEnd = { persistControls(controls, buttonsChanged = true) }
+                                    ) { change, dragAmount ->
                                         change.consume()
                                         if (screenSize.width > 0 && screenSize.height > 0) {
                                             val updatedList = controls.buttons.map { item ->
@@ -467,7 +574,6 @@ private fun GameRuntimeScreen(
                                                 } else item
                                             }
                                             controls = controls.copy(buttons = updatedList)
-                                            prefs.saveControls(controls)
                                         }
                                     }
                                 }
@@ -574,11 +680,13 @@ private fun GameRuntimeScreen(
                     controls = updated
                     mouseActive = updated.virtualMouseEnabled
                     controlsVisible = updated.virtualControlsEnabled
-                    prefs.saveControls(updated)
+                    persistControls(updated, buttonsChanged = false)
                 },
                 onResetDefault = {
                     val reset = ControlsSettings()
                     controls = reset
+                    layoutStore.clearForInstance(instanceId)
+                    layoutName = null
                     prefs.saveControls(reset)
                 },
                 onDismiss = {
@@ -588,10 +696,47 @@ private fun GameRuntimeScreen(
             )
         }
 
+        // 7b. Tombol melayang + menu overlay (resolusi, kontrol, RAM, keluar)
+        FloatingGameMenu(
+            FloatingMenuState(
+                screenSize = screenSize,
+                initialX = floatPos.first,
+                initialY = floatPos.second,
+                surfaceScale = surfaceScale,
+                layoutName = layoutName,
+                libraryNames = libraryNames,
+                editLayoutMode = editLayoutMode,
+                xmxMb = initialConfig.ramAllocationMb,
+                onPositionSaved = { x, y -> prefs.saveFloatButton(x, y) },
+                onSurfaceScale = { value ->
+                    surfaceScale = value
+                    prefs.putSetting("surface_scale", value.toString())
+                    applySurfaceScale(value)
+                },
+                onPreset = { name -> applyLayout(ControlLayouts.preset(name)) },
+                onLibrary = { name ->
+                    layoutStore.listLibrary().firstOrNull { it.name == name }?.let { applyLayout(it) }
+                },
+                onToggleEdit = {
+                    editLayoutMode = !editLayoutMode
+                    libraryNames = layoutStore.listLibrary().map { it.name }
+                },
+                onExit = onExitGame
+            )
+        )
+
         // 8. Custom Virtual Mouse Pointer Layer (4 Selectable Pointer Styles)
         if (mouseActive) {
+            val dynamicShape: CursorShape? = if (controls.dynamicCursor) {
+                when {
+                    GLFW.isGrabbed -> CursorShape.ARROW
+                    CursorContext.textInputHint -> CursorShape.IBEAM
+                    else -> CursorContext.shape
+                }
+            } else null
             VirtualMouseCursorOverlay(
                 position = cursorPos,
+                dynamicShape = dynamicShape,
                 style = controls.mouseCursorStyle,
                 primaryColor = primary,
                 accentColor = secondary
@@ -603,6 +748,7 @@ private fun GameRuntimeScreen(
 @Composable
 private fun VirtualMouseCursorOverlay(
     position: Offset,
+    dynamicShape: CursorShape?,
     style: MouseCursorStyle,
     primaryColor: androidx.compose.ui.graphics.Color,
     accentColor: androidx.compose.ui.graphics.Color
@@ -610,6 +756,36 @@ private fun VirtualMouseCursorOverlay(
     Canvas(modifier = Modifier.fillMaxSize()) {
         val x = position.x
         val y = position.y
+
+        if (dynamicShape == CursorShape.HAND) {
+            // Tangan menunjuk: ujung jari telunjuk tepat di titik cursor.
+            val white = androidx.compose.ui.graphics.Color.White
+            val dark = androidx.compose.ui.graphics.Color.Black
+            val parts = listOf(
+                Offset(x - 3f, y) to androidx.compose.ui.geometry.Size(7f, 18f),
+                Offset(x - 12f, y + 14f) to androidx.compose.ui.geometry.Size(26f, 17f),
+                Offset(x - 14f, y + 18f) to androidx.compose.ui.geometry.Size(6f, 9f)
+            )
+            parts.forEach { (o, sz) ->
+                drawRoundRect(dark, o - Offset(1.5f, 1.5f), androidx.compose.ui.geometry.Size(sz.width + 3f, sz.height + 3f), androidx.compose.ui.geometry.CornerRadius(4f))
+            }
+            parts.forEach { (o, sz) ->
+                drawRoundRect(white, o, sz, androidx.compose.ui.geometry.CornerRadius(3f))
+            }
+            return@Canvas
+        }
+        if (dynamicShape == CursorShape.IBEAM) {
+            val white = androidx.compose.ui.graphics.Color.White
+            val dark = androidx.compose.ui.graphics.Color.Black
+            fun ibeam(c: androidx.compose.ui.graphics.Color, w: Float) {
+                drawLine(c, Offset(x, y - 15f), Offset(x, y + 15f), strokeWidth = w)
+                drawLine(c, Offset(x - 6f, y - 15f), Offset(x + 6f, y - 15f), strokeWidth = w)
+                drawLine(c, Offset(x - 6f, y + 15f), Offset(x + 6f, y + 15f), strokeWidth = w)
+            }
+            ibeam(dark, 5f)
+            ibeam(white, 2.5f)
+            return@Canvas
+        }
 
         when (style) {
             MouseCursorStyle.CLASSIC_ARROW -> {

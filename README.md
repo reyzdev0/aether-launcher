@@ -1,4 +1,4 @@
-# 🚀 Aether Launcher (v0.5.0)
+# 🚀 Aether Launcher (v0.6.0)
 
 <p align="center">
   <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="120" alt="Aether Launcher Logo">
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v0.5.0-F43F5E?style=for-the-badge&logo=android" alt="Version">
+  <img src="https://img.shields.io/badge/Version-v0.6.0-F43F5E?style=for-the-badge&logo=android" alt="Version">
   <img src="https://img.shields.io/badge/Platform-Android_ARM64-10B981?style=for-the-badge&logo=linux" alt="Platform">
   <img src="https://img.shields.io/badge/Kotlin-2.0.21-00E5FF?style=for-the-badge&logo=kotlin" alt="Kotlin">
   <img src="https://img.shields.io/badge/License-MIT-purple?style=for-the-badge" alt="License">
@@ -27,6 +27,14 @@ Aether Launcher dirancang khusus untuk pengalaman bermain Minecraft Java Edition
 * **🎨 Dynamic Glassmorphism & Themes**: Pilihan tema kustom dinamis (*Aether Cyan*, *Emerald Void*, *Crimson Pulse*, *Amethyst Dusk*) dengan slider opasitas kaca (*glassmorphism*) yang elegan.
 * **📦 Modrinth Mod Browser**: Tab *Mods* mencari dan mengunduh mod Fabric langsung dari Modrinth sesuai versi Minecraft instance aktif, lengkap dengan dependency wajib (mis. Fabric API). Import `.jar` manual dan toggle enable/disable tetap tersedia.
 * **🧩 Instance Vanilla / Fabric**: Di tab *Instances*, klik versi Minecraft lalu pilih **Vanilla** atau **Fabric** (loader version dipilih di dialog yang sama). Fabric otomatis mengunduh base Minecraft kalau belum ada.
+* **☕ JRE 25 & Auto Java**: Pilihan Java *Auto / JRE 8 / 17 / 21 / 25*. Mode Auto membaca `javaVersion` dari JSON versi Mojang; Minecraft 26.x ke atas otomatis memakai JRE 25. Build JRE 25 Android dicari otomatis dari release yang tersedia, atau lewat Import / URL kustom.
+* **👤 Account Manager**: Akun Offline, Microsoft (device code flow, butuh Azure Client ID sendiri), dan Ely.by (skin & cape). Skin head tampil di sidebar.
+* **📈 Playtime Chart**: Bar chart playtime Senin-Minggu di Home, dicatat per instance, berdampingan dengan log output.
+* **📦 Modpack `.aetherpack`**: Export/import modpack (mod list, config, versi Minecraft, loader) lewat file atau kode share 6 digit (butuh server share, lihat `tools/share-backend/`).
+* **🌐 Server Status**: Menu *Servers* dengan Server List Ping (online/offline, player, MOTD, ping, versi).
+* **🎛️ Floating Menu In-Game**: Tombol melayang yang bisa di-drag (posisi tersimpan) untuk resolusi, layout kontrol, RAM usage, dan keluar game.
+* **🧩 Layout Kontrol `.json`**: Layout per instance, preset Default / Pemula / Pro, import & export file `.json`.
+* **🖱️ Dynamic Cursor**: Cursor virtual mengikuti Minecraft (panah, tangan, I-beam) untuk Minecraft yang memanggil `glfwSetCursor` (1.21.9+).
 * **🔄 Persistent Signing & Seamless Update**: Menggunakan kunci tanda tangan yang konsisten (`aether-signing.jks`) sehingga kamu bisa langsung menginstal pembaruan APK menimpa versi sebelumnya tanpa kehilangan data game atau konfigurasi yang sudah diatur.
 
 ---
