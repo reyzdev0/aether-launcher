@@ -1,0 +1,10 @@
+# Keystore tidak boleh masuk repo: CI memakai secret KEYSTORE_BASE64
+*.jks
+*.keystore
+
+# Build
+.gradle/
+build/
+app/build/
+local.properties
+.cxx/

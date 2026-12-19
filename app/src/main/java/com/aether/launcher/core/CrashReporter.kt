@@ -70,6 +70,7 @@ object CrashReporter {
         val title = if (exit != null) "${reasonName(exit.reason)}${signalSuffix(exit)}" else if (hsErr != null) "Crash JVM (hs_err)" else "Exception Java"
 
         val bootTail = tail(File(paths.logsDir, "last_game_boot.log"), 40)
+        val jvmBootTail = tail(File(paths.logsDir, "jvm_boot.log"), 30)
         val traceLines = if (exit != null) readTrace(exit) else emptyList()
         val hsErrHead = hsErr?.let { head(it, 45) }
 
@@ -106,6 +107,11 @@ object CrashReporter {
             sb.appendLine()
             sb.appendLine("-- Exception Java --")
             sb.appendLine(head(javaCrash, 40))
+        }
+        if (jvmBootTail.isNotBlank()) {
+            sb.appendLine()
+            sb.appendLine("-- Log startup JVM (jvm_boot.log, baris terakhir = tahap terakhir yang berhasil) --")
+            sb.appendLine(jvmBootTail)
         }
         sb.appendLine()
         sb.appendLine("-- Ekor log boot (last_game_boot.log) --")
@@ -188,6 +194,12 @@ object CrashReporter {
         }
         if (lines.any { it.contains("Unrecognized VM option") || it.contains("Unrecognized option") }) {
             hints.add("Ada argumen JVM yang tidak dikenal oleh versi Java ini. Cek JVM arguments di Settings.")
+        }
+        if (lines.any { it.contains("Could not create the Java Virtual Machine") }) {
+            hints.add("JVM gagal dibuat (JNI_CreateJavaVM menolak). Lihat 'Log startup JVM' di bawah: baris terakhirnya menunjukkan tahap yang gagal. Yang bisa dicoba: turunkan alokasi RAM, isi JVM arguments dengan -XX:+UseSerialGC (lebih ringan dari G1), atau pakai runtime Java lain.")
+        }
+        if (lines.any { it.contains("destroyed mutex") || it.contains("FORTIFY") }) {
+            hints.add("Ada crash sekunder (FORTIFY mutex) akibat exit() dipanggil di proses Android. Versi ini sudah menghentikan proses lewat _exit(), jadi crash itu tidak seharusnya muncul lagi.")
         }
         if (lines.any { it.contains("exit() dipanggil") }) {
             hints.add("Log native mencatat exit() dipanggil, jadi bukan crash sinyal.")

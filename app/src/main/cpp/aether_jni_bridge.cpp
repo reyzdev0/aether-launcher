@@ -33,6 +33,7 @@ static jmethodID g_on_native_log_method = nullptr;
 static bool g_stdio_redirected = false;
 static int g_pipe_fd[2] = {-1, -1};
 static FILE* g_persistent_log_fp = nullptr;
+static volatile int g_exit_hint = 0; // 1 = JVM gagal dibuat (launcher Java akan memanggil exit(1))
 static pthread_mutex_t g_log_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 typedef int (*JLI_Launch_func)(
@@ -80,6 +81,7 @@ static jclass g_dnb_glfw_class = nullptr;
 static bool g_dnb_initialized = false;
 
 static void writePersistentLog(const char* msg) {
+    if (msg && strstr(msg, "Could not create the Java Virtual Machine")) g_exit_hint = 1;
     pthread_mutex_lock(&g_log_mutex);
     if (g_persistent_log_fp) {
         fprintf(g_persistent_log_fp, "%s\n", msg);
@@ -216,9 +218,13 @@ static void drainStdioPipe() {
     if (!line.empty()) writePersistentLog(line.c_str());
 }
 
+// Launcher Java (dan JVM saat System.exit) memanggil exit(). Di dalam app Android, exit() menjalankan destruktor
+// statis (mis. mutex libminikin) sementara thread UI masih berjalan, sehingga proses malah abort
+// ("FORTIFY: pthread_mutex_lock called on a destroyed mutex"). Setelah log dikuras, langsung _exit().
 static void onProcessExit() {
     drainStdioPipe();
-    writePersistentLog("[NativeJNI] exit() dipanggil, proses berhenti normal lewat exit (bukan crash sinyal).");
+    writePersistentLog("[NativeJNI] exit() dipanggil oleh JVM/launcher Java. Proses dihentikan lewat _exit() agar tidak crash di destruktor statis.");
+    _exit(g_exit_hint ? 1 : 0);
 }
 
 static void logBootDiagnostics(int argc, char** argv) {

@@ -36,7 +36,7 @@ Aether Launcher dirancang khusus untuk pengalaman bermain Minecraft Java Edition
 * **🧩 Layout Kontrol `.json`**: Layout per instance, preset Default / Pemula / Pro, import & export file `.json`.
 * **🩺 Laporan Crash**: Kalau game mati tiba-tiba, launcher membaca alasan kematian proses dari Android (termasuk tombstone native), `hs_err` JVM, dan ekor log boot, lalu menampilkan diagnosis yang bisa disalin. Lihat lagi di Settings > About.
 * **🖱️ Dynamic Cursor**: Cursor virtual mengikuti Minecraft (panah, tangan, I-beam) untuk Minecraft yang memanggil `glfwSetCursor` (1.21.9+).
-* **🔄 Persistent Signing & Seamless Update**: Menggunakan kunci tanda tangan yang konsisten (`aether-signing.jks`) sehingga kamu bisa langsung menginstal pembaruan APK menimpa versi sebelumnya tanpa kehilangan data game atau konfigurasi yang sudah diatur.
+* **🔄 Persistent Signing & Seamless Update**: Memakai satu kunci tanda tangan yang konsisten (keystore tidak ada di repo, dibuat CI dari secret `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) sehingga kamu bisa langsung menginstal pembaruan APK menimpa versi sebelumnya tanpa kehilangan data game atau konfigurasi yang sudah diatur.
 
 ---
 

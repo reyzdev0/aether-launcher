@@ -126,12 +126,12 @@ object RuntimeBridge {
         val jvmArgsList = mutableListOf(
             "-Xms256M",
             "-Xmx${config.ramAllocationMb}M",
-            "-XX:+UseG1GC",
-            "-XX:MaxGCPauseMillis=50",
             "-XX:MaxMetaspaceSize=256M",
             "-XX:ReservedCodeCacheSize=128M",
             "-XX:+AllowUserSignalHandlers",
             "-XX:ErrorFile=${File(paths.logsDir, "hs_err_%p.log").absolutePath}",
+            // Log startup JVM ke file: kalau JVM gagal dibuat, baris terakhirnya menunjukkan tahap yang gagal.
+            "-Xlog:gc=info,os=info,pagesize=info:file=${File(paths.logsDir, "jvm_boot.log").absolutePath}:uptime,tags",
             "-Djava.home=${runtimeFolder.absolutePath}",
             "-Djava.io.tmpdir=${paths.internalTmpDir.absolutePath}",
             "-Djna.tmpdir=${paths.internalJnaDir.absolutePath}",
@@ -168,7 +168,13 @@ object RuntimeBridge {
             AccountType.OFFLINE -> "legacy"
         }
 
-        jvmArgsList.addAll(config.jvmArgs.split(" ").filter { it.isNotBlank() })
+        // Pilihan GC ada di JVM arguments (Settings). Kalau user tidak memilih, pakai G1.
+        // Tidak boleh ada dua GC berbeda sekaligus, JVM akan menolak start ("Conflicting collector combinations").
+        val userJvmArgs = config.jvmArgs.split(" ").filter { it.isNotBlank() }
+        if (userJvmArgs.none { it.startsWith("-XX:+Use") && it.endsWith("GC") }) {
+            jvmArgsList.add("-XX:+UseG1GC")
+        }
+        jvmArgsList.addAll(userJvmArgs)
         jvmArgsList.addAll(
             listOf(
                 "-cp", fullClasspath,
