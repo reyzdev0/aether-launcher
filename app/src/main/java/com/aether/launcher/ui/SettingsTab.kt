@@ -57,7 +57,8 @@ internal fun SettingsTab(
     elevatedColor: Color,
     onConsumeSectionRequest: () -> Unit,
     onCheckUpdate: () -> Unit,
-    onOpenAnnouncement: () -> Unit
+    onOpenAnnouncement: () -> Unit,
+    onShowCrashReport: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     val sections = remember {
@@ -140,7 +141,7 @@ internal fun SettingsTab(
                 4 -> ControlsSection(
                     state, layoutActions, onUpdateControls, onAddCustomButton, onRemoveButton, onResetControls
                 )
-                else -> AboutSection(state, onCheckUpdate, onOpenAnnouncement)
+                else -> AboutSection(state, onCheckUpdate, onOpenAnnouncement, onShowCrashReport)
             }
             Spacer(Modifier.height(12.dp))
         }
@@ -587,11 +588,16 @@ private fun ControlsSection(
 private fun AboutSection(
     state: LauncherUiState,
     onCheckUpdate: () -> Unit,
-    onOpenAnnouncement: () -> Unit
+    onOpenAnnouncement: () -> Unit,
+    onShowCrashReport: () -> Unit
 ) {
     GroupTitle("About")
     SettingRow("Aether Launcher", "Versi ${state.announcement.versionName}") {
         AppButton(text = "What's new", onClick = onOpenAnnouncement, primary = false)
+    }
+    SettingDivider()
+    SettingRow("Laporan crash", "Penyebab game berhenti tiba-tiba, terisi otomatis dari Android dan log JVM.") {
+        AppButton(text = "Lihat terakhir", onClick = onShowCrashReport, primary = false)
     }
     SettingDivider()
     SettingRow(

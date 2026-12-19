@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aether.launcher.core.AetherPaths
 import com.aether.launcher.core.ControlLayouts
+import com.aether.launcher.core.CrashReporter
 import com.aether.launcher.core.PlaytimeTracker
 import com.aether.launcher.core.RuntimeResolver
 import com.aether.launcher.core.PrefsManager
@@ -44,6 +45,8 @@ data class LauncherUiState(
     val currentProfile: PlayerProfile = PlayerProfile("AetherPlayer", AccountType.OFFLINE),
     val profiles: List<PlayerProfile> = listOf(PlayerProfile("AetherPlayer", AccountType.OFFLINE)),
     val settingsSectionRequest: Int = -1,
+    val crashReport: String? = null,
+    val crashTitle: String = "",
     val effectiveRuntime: JavaRuntimeOption = JavaRuntimeOption.JRE_21,
     val effectiveRuntimeNote: String = "",
     val playtimeWeekMs: List<Long> = List(7) { 0L },
@@ -193,6 +196,32 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 }
         }
         refreshPlaytime()
+        checkForCrash()
+    }
+
+    /** Cek apakah proses game mati abnormal sejak laporan terakhir; kalau ya, tampilkan laporannya. */
+    fun checkForCrash() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val after = prefsManager.getSetting("last_crash_ts", "0").toLongOrNull() ?: 0L
+            val s = _uiState.value
+            val info = "instance=${s.config.selectedVersion}, Java=${s.effectiveRuntime.label}, " +
+                "RAM=${s.config.ramAllocationMb} MB, renderer=${s.config.renderer.shortName}"
+            val report = CrashReporter.collect(getApplication<Application>(), paths, after, info) ?: return@launch
+            prefsManager.putSetting("last_crash_ts", report.timestamp.toString())
+            appendLog("[Error] Game berhenti tiba-tiba: ${report.title}. Detail ada di laporan crash.")
+            _uiState.update { it.copy(crashReport = report.text, crashTitle = report.title) }
+        }
+    }
+
+    fun showLastCrashReport() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val text = CrashReporter.latestSavedReport(paths) ?: "Belum ada laporan crash."
+            _uiState.update { it.copy(crashReport = text, crashTitle = "laporan terakhir") }
+        }
+    }
+
+    fun dismissCrashReport() {
+        _uiState.update { it.copy(crashReport = null) }
     }
 
     private fun refreshEffectiveRuntime() {

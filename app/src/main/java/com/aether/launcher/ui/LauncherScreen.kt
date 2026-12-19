@@ -49,6 +49,7 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 viewModel.loadLastGameBootLog()
                 viewModel.refreshPlaytime()
+                viewModel.checkForCrash()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -188,7 +189,8 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
                     elevatedColor = surfaceElevated,
                     onConsumeSectionRequest = viewModel::consumeSettingsSection,
                     onCheckUpdate = { viewModel.checkAppUpdate(true) },
-                    onOpenAnnouncement = viewModel::openUpdateDialog
+                    onOpenAnnouncement = viewModel::openUpdateDialog,
+                    onShowCrashReport = viewModel::showLastCrashReport
                 )
                 4 -> ServersTab(
                     state = state,
@@ -199,6 +201,11 @@ fun LauncherScreen(viewModel: LauncherViewModel) {
                 )
             }
         }
+    }
+
+    val crashText = state.crashReport
+    if (crashText != null) {
+        CrashReportDialog(title = state.crashTitle, text = crashText, onDismiss = viewModel::dismissCrashReport)
     }
 
     if (showAccountDialog) {

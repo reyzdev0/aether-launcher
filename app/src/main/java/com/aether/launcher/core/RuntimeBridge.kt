@@ -131,6 +131,7 @@ object RuntimeBridge {
             "-XX:MaxMetaspaceSize=256M",
             "-XX:ReservedCodeCacheSize=128M",
             "-XX:+AllowUserSignalHandlers",
+            "-XX:ErrorFile=${File(paths.logsDir, "hs_err_%p.log").absolutePath}",
             "-Djava.home=${runtimeFolder.absolutePath}",
             "-Djava.io.tmpdir=${paths.internalTmpDir.absolutePath}",
             "-Djna.tmpdir=${paths.internalJnaDir.absolutePath}",

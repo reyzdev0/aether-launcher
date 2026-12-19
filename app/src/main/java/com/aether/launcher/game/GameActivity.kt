@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.aether.launcher.core.AetherPaths
 import com.aether.launcher.core.ControlLayouts
+import com.aether.launcher.core.CrashReporter
 import com.aether.launcher.core.PlaytimeTracker
 import git.artdeell.dnbootstrap.glfw.CursorContext
 import git.artdeell.dnbootstrap.glfw.CursorShape
@@ -78,6 +79,7 @@ class GameActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val paths = AetherPaths(applicationContext)
+        CrashReporter.installJavaHandler(paths)
         val prefs = PrefsManager(applicationContext)
         val saved = prefs.loadAll()
 

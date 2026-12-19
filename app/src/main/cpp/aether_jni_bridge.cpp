@@ -14,6 +14,7 @@
 #include <pthread.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/resource.h>
 #include <unwind.h>
 
 #define LOG_TAG "AetherJNI"
@@ -190,6 +191,64 @@ static void* stdioReaderThread(void*) {
     return nullptr;
 }
 
+// Kuras sisa isi pipa stdout/stderr langsung ke file log. Dipakai saat exit() dipanggil:
+// pesan error JVM ("Error occurred during initialization of VM", dst.) sering ditulis tepat sebelum exit,
+// sebelum thread pembaca sempat meneruskannya.
+static void drainStdioPipe() {
+    if (!g_stdio_redirected) return;
+    int flags = fcntl(g_pipe_fd[0], F_GETFL, 0);
+    if (flags != -1) fcntl(g_pipe_fd[0], F_SETFL, flags | O_NONBLOCK);
+    char buf[1024];
+    std::string line;
+    ssize_t n;
+    while ((n = read(g_pipe_fd[0], buf, sizeof(buf))) > 0) {
+        for (ssize_t i = 0; i < n; i++) {
+            if (buf[i] == '\n') {
+                if (!line.empty()) {
+                    writePersistentLog(line.c_str());
+                    line.clear();
+                }
+            } else if (buf[i] != '\r') {
+                line.push_back(buf[i]);
+            }
+        }
+    }
+    if (!line.empty()) writePersistentLog(line.c_str());
+}
+
+static void onProcessExit() {
+    drainStdioPipe();
+    writePersistentLog("[NativeJNI] exit() dipanggil, proses berhenti normal lewat exit (bukan crash sinyal).");
+}
+
+static void logBootDiagnostics(int argc, char** argv) {
+    char line[320];
+    FILE* mi = fopen("/proc/meminfo", "r");
+    if (mi) {
+        long totalKb = 0, availKb = 0, val = 0;
+        char key[64], unit[16];
+        while (fscanf(mi, "%63s %ld %15s", key, &val, unit) >= 2) {
+            if (strcmp(key, "MemTotal:") == 0) totalKb = val;
+            else if (strcmp(key, "MemAvailable:") == 0) availKb = val;
+            if (totalKb && availKb) break;
+        }
+        fclose(mi);
+        snprintf(line, sizeof(line), "[NativeJNI] RAM perangkat: total=%ld MB, tersedia=%ld MB",
+                 totalKb / 1024, availKb / 1024);
+        sendLogToKotlin(line);
+    }
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_AS, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) {
+        snprintf(line, sizeof(line), "[NativeJNI] RLIMIT_AS = %llu MB (batas address space proses)",
+                 (unsigned long long)(rl.rlim_cur / (1024 * 1024)));
+        sendLogToKotlin(line);
+    }
+    for (int i = 0; i < argc; i++) {
+        snprintf(line, sizeof(line), "[NativeJNI] arg[%d] = %.220s", i, argv[i]);
+        writePersistentLog(line);
+    }
+}
+
 static void startStdioRedirect() {
     if (g_stdio_redirected) return;
     if (pipe(g_pipe_fd) == 0) {
@@ -201,6 +260,7 @@ static void startStdioRedirect() {
         pthread_create(&tid, nullptr, stdioReaderThread, nullptr);
         pthread_detach(tid);
         g_stdio_redirected = true;
+        atexit(onProcessExit);
     }
 }
 
@@ -529,6 +589,7 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeLaunchJli(
     }
 
     installCrashHandler();
+    logBootDiagnostics((int)argc, argv.data());
     {
         char argInfo[256];
         snprintf(argInfo, sizeof(argInfo), "[NativeJNI] Invoking JLI_Launch on 8MB stack thread (argc=%d, main=%s)...",
@@ -571,6 +632,11 @@ Java_com_aether_launcher_jni_AetherNativeBridge_nativeLaunchJli(
     if (pthread_create(&jliThread, &attr, threadEntry, &tArgs) == 0) {
         pthread_join(jliThread, nullptr);
         pthread_attr_destroy(&attr);
+        {
+            char rb[96];
+            snprintf(rb, sizeof(rb), "[NativeJNI] JLI_Launch selesai, kode keluar=%d", tArgs.ret);
+            sendLogToKotlin(rb);
+        }
         return tArgs.ret;
     } else {
         pthread_attr_destroy(&attr);

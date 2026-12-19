@@ -28,9 +28,9 @@ android {
     signingConfigs {
         create("persistentDebug") {
             storeFile = file("aether-signing.jks")
-            storePassword = "aether123456"
-            keyAlias = "aetherkey"
-            keyPassword = "aether123456"
+            storePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
+            keyAlias = System.getenv("KEY_ALIAS") ?: ""
+            keyPassword = System.getenv("KEY_PASSWORD") ?: ""
         }
     }
 
